@@ -78,11 +78,11 @@ Workshop — GHN Lakehouse
 
 # 1. Bắt đầu với Workshop
 
-## 1.1. Mục tiêu Workshop
+## 1.1. Bài toán và mục tiêu Workshop
 
-GHN Lakehouse là một project có nhiều module liên kết với nhau. Nếu chỉ nhìn từng file riêng lẻ, người học rất dễ hiểu nhầm rằng đây là một tập hợp Lambda, SQL và CDK không liên quan. Thực tế, các thành phần được nối với nhau thành một pipeline hoàn chỉnh.
+GHN Logistics Analytics Platform thu thập dữ liệu vận đơn từ GHN để phục vụ hai nhóm nhu cầu: CSKH/Operations cần tra cứu trạng thái hiện tại của một đơn hàng; BI và quản lý cần theo dõi chất lượng giao hàng, tỷ lệ hoàn và lead time theo thời gian, tuyến và shop. Một đơn có thể đổi trạng thái nhiều lần; event có thể trùng, đến sai thứ tự hoặc bị mất; payload cũng có thể chứa PII của người nhận.
 
-Sau Workshop, người học cần hiểu được toàn bộ hành trình của một đơn hàng:
+Vì vậy, project kết hợp ingestion đáng tin cậy, xử lý event bất đồng bộ, chống duplicate và stale event, tra cứu vận hành nhanh, lưu lịch sử/current state trong Lakehouse, tổng hợp KPI cho BI, bảo vệ PII và kiểm soát chi phí/lifecycle. Các module Lambda, SQL và CDK liên kết thành một pipeline thống nhất:
 
 ```mermaid
 flowchart TD
@@ -93,8 +93,19 @@ flowchart TD
   Processor --> Bronze["Bronze lưu dữ liệu phục vụ lakehouse"]
   Bronze --> Silver["Iceberg Silver lưu event history và current state"]
   Silver --> Gold["Gold tổng hợp KPI"]
-  Gold --> BI["Masked View/Gold cung cấp dữ liệu an toàn cho BI"]
+  Gold --> BI["Gold KPI / Masked View"]
+  BI --> QuickSight["QuickSight"]
 ```
+
+### Kết quả mong đợi sau Workshop
+
+Người học không chỉ chạy được pipeline mà còn giải thích được vì sao từng lớp tồn tại, dữ liệu đi qua đâu và cần kiểm chứng những gì trước khi chuyển từ local harness sang AWS staging. Cụ thể, người học có thể:
+
+- Mô tả đường đi của webhook từ GHN đến DynamoDB và Iceberg.
+- Phân biệt operational serving với analytical serving; giải thích vai trò của Raw, Bronze, Silver và Gold.
+- Giải thích `MessageGroupId = order_code`, state machine, delivery attempt và terminal state.
+- Kiểm tra masked view và data access boundary.
+- Chạy pipeline local trước khi chuẩn bị AWS staging.
 
 Workshop cũng giúp người học phân biệt ba loại hoạt động thường bị trộn lẫn:
 
@@ -331,6 +342,14 @@ Reconciliation Lambda chạy theo lịch và đọc các order chưa terminal t�
 
 Fencing lease tránh hai process cùng xử lý một order. `business_hash` giúp short-circuit khi payload mới không khác payload đã xử lý.
 
+Có thể chạy một event mẫu qua local harness:
+
+```bash
+python3 scripts/smoke_local_pipeline.py --status delivered --minio
+```
+
+Sau khi chạy, kiểm tra event trong SQS FIFO, object Raw và kết quả Processor. Nếu gửi lại cùng event, xác nhận hệ thống xử lý idempotent thay vì tạo thêm state hoặc event row ngoài ý muốn. Đây là kiểm tra local, không phải bằng chứng AWS staging.
+
 ---
 
 # 4. Fast-Path Operational Serving
@@ -376,7 +395,7 @@ Trong cùng một attempt, phase sau có ưu tiên cao hơn phase trước. Đi�
 
 ### `updated_at`
 
-Timestamp được dùng làm tie-breaker khi các tiêu chí trước đó bằng nhau.
+Timestamp chỉ là tie-breaker cuối khi terminal state, delivery attempt và phase rank không phân biệt được event. Thứ tự này tránh để clock skew hoặc event đến muộn làm lùi current state.
 
 ## 4.3. DynamoDB Orders
 
@@ -491,7 +510,9 @@ flowchart TD
   Redacted --> Address["Giữ target.to_address"]
 ```
 
-Đây là điểm nối giữa phần privacy và Lakehouse MERGE. Nếu chỉ update dữ liệu một lần mà không có fence, PII có thể hồi sinh sau reconciliation hoặc webhook tiếp theo.
+Đây là điểm nối giữa phần privacy và Lakehouse MERGE. Nếu chỉ update dữ liệu một lần mà không có fence, PII có thể hồi sinh sau reconciliation hoặc webhook tiếp theo. DynamoDB phục vụ point lookup; Iceberg lưu lịch sử và analytical current state — không dùng DynamoDB thay cho analytical warehouse.
+
+Lineage cần giữ liên kết để có thể điều tra ngược: `raw_uri` trỏ đến payload gốc, `raw_sha256` hỗ trợ kiểm tra integrity, còn metadata được mang từ Bronze qua Staging và các bảng Silver theo data contract. Khi có vấn đề ở Silver, lineage hỗ trợ truy về Bronze/Raw để audit, replay hoặc debugging.
 
 ## 5.5. Gold `delivery_kpis`
 
@@ -589,6 +610,14 @@ CDK là nơi khai báo:
 
 DynamoDB và SQS hiện dùng AWS-managed KMS encryption theo scope 2B. Đây vẫn là encryption at rest, nhưng không có khả năng revoke riêng theo customer-managed domain key như S3.
 
+Có thể kiểm tra cấu hình template bằng:
+
+```bash
+cdk synth --app "python3 cdk/app.py"
+```
+
+`cdk synth` không deploy và không thay đổi tài nguyên trong AWS account.
+
 ## 7.2. S3 security và lifecycle
 
 S3 Raw/Curated có các control:
@@ -611,48 +640,17 @@ flowchart TD
 
 ## 7.3. IAM Role Matrix
 
-IAM Role Matrix mô tả quyền theo vai trò trước khi team viết policy thật.
+IAM Role Matrix là access contract để team triển khai least privilege; quyền thực tế phải được đối chiếu với policy đã deploy.
 
-### BI Analyst
+| Persona | Được phép | Không được phép |
+|---|---|---|
+| BI Analyst | `orders_masked`, `delivery_kpis` | `orders` gốc, Raw/Bronze, DynamoDB PII, secrets |
+| CSKH/Operations | Point lookup order theo nghiệp vụ | Scan tùy ý toàn bộ Raw/Silver |
+| Processor | Đọc event, ghi DynamoDB/Bronze, gửi DLQ | Quản trị toàn bộ account |
+| Reconciler | Watchlist, reconciliation state, Raw, SQS | Quyền BI không cần thiết |
+| Security/Compliance | Audit và redaction theo phê duyệt | Dùng quyền audit cho hoạt động thường ngày |
 
-Được đọc:
-
-- `orders_masked`;
-- `delivery_kpis`.
-
-Không được đọc:
-
-- `orders` gốc;
-- S3 Raw/Bronze;
-- DynamoDB PII;
-- secrets.
-
-### CSKH/Operations
-
-Được point lookup order theo nghiệp vụ. Không được tùy ý scan toàn bộ Raw hoặc Silver.
-
-### Processor Lambda
-
-Chỉ có quyền cần thiết cho:
-
-- đọc event;
-- ghi DynamoDB;
-- ghi Bronze;
-- gửi DLQ.
-
-### Reconciler Lambda
-
-Chỉ có quyền cần thiết cho:
-
-- đọc Watchlist;
-- cập nhật reconciliation state;
-- đọc Orders để so khớp;
-- ghi Raw;
-- gửi SQS.
-
-### Security/Compliance
-
-Có quyền audit và redaction theo phê duyệt. Redaction không nên trở thành quyền rộng cho mọi pipeline role.
+IAM `AccessDenied` cho Analyst khi truy vấn bảng gốc là negative test cần xác minh trên AWS staging sau khi role/policy thật được triển khai; không coi ma trận này tự nó là bằng chứng đã kiểm thử quyền.
 
 ## 7.4. Right-to-be-Forgotten
 
@@ -674,6 +672,13 @@ Lý do giữ order record:
 - xóa toàn bộ row có thể làm sai dữ liệu đối soát.
 
 Script `redact_order.py` có dry-run mặc định. Chỉ `--apply` mới ghi dữ liệu. Chạy lại cùng một order phải an toàn và báo `already-redacted`.
+
+```bash
+python3 scripts/redact_order.py <ORDER_CODE> --created-date YYYY-MM-DD
+python3 scripts/redact_order.py <ORDER_CODE> --created-date YYYY-MM-DD --apply
+```
+
+Chỉ dùng dữ liệu PII giả lập khi thực hành; `--apply` là thao tác ghi và chỉ chạy sau khi đã review đúng order, ngày tạo và phê duyệt yêu cầu.
 
 ## 7.5. Ngăn PII hồi sinh
 
@@ -713,6 +718,15 @@ to_phone
 to_address
 raw order payload
 ```
+
+Chạy các kiểm tra local nếu scripts có trong checkout:
+
+```bash
+python3 scripts/scan_pii.py
+python3 scripts/validate_contract_fixtures.py
+```
+
+Kết quả local không thay thế CloudWatch log audit trên Lambda đã deploy.
 
 ---
 
@@ -772,6 +786,43 @@ Runbook cần trả lời được:
 
 Một nguyên tắc quan trọng: không xóa DLQ hoặc dữ liệu audit thủ công trước khi xác định nguyên nhân và lưu lại bằng chứng.
 
+## 8.5. Troubleshooting & Reflection
+
+Các lỗi thường gặp khi chuẩn bị môi trường:
+
+| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+|---|---|---|
+| `python: command not found` | macOS có `python3` nhưng không có alias `python` | Dùng `python3` |
+| `externally-managed-environment` | pip bị chặn khi cài package vào Python hệ thống | Tạo và kích hoạt virtual environment |
+| `cdk: command not found` | Chưa cài AWS CDK CLI | Cài CLI khi cần synth/deploy |
+| `No module named aws_cdk` | Chưa cài dependency CDK trong virtual environment | Cài `cdk/requirements.txt` vào đúng environment |
+| Docker service không healthy | Docker chưa chạy, cấu hình sai hoặc port bị chiếm | Kiểm tra `docker compose ps` và `docker compose logs` |
+
+Các lỗi liên quan data và masking:
+
+| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+|---|---|---|
+| `orders_masked` hiện PII cũ trên local | Trino fallback đang đọc table snapshot | Chạy lại `scripts/verify_bi_kpis.py` để dựng/kiểm tra lại masked surface |
+| PII quay lại sau MERGE | Một write path chưa giữ `is_redacted` fence | Kiểm tra schema, MERGE và local runner |
+| Redaction chạy lại vẫn update | Script hoặc write path chưa idempotent | Kiểm tra trạng thái; lần chạy lặp phải nhận diện `already-redacted` |
+| Athena `AccessDenied` | Role thiếu quyền hoặc đang truy vấn protected table | Đối chiếu IAM Role Matrix; xác minh policy trên AWS staging |
+| Raw Glacier không đọc được ngay | Object đã chuyển sang storage class lạnh | Restore object trước khi replay/backfill |
+
+Điểm khó của project không nằm ở việc gọi riêng từng AWS service, mà ở việc giữ cho nhiều lớp dữ liệu tuân theo cùng một contract. Thay đổi ở Processor có thể ảnh hưởng DynamoDB, Bronze và Iceberg; thay đổi schema có thể ảnh hưởng MERGE, BI và migration.
+
+Bài học rút ra:
+
+- IaC giúp infrastructure có thể review và tái lập.
+- Local harness giúp tìm lỗi trước khi sử dụng AWS.
+- Idempotency cần được bảo đảm từ queue đến Iceberg.
+- Masking không thay thế IAM.
+- Redaction cần được bảo vệ ở mọi write path.
+- Local verification không được trình bày thành production evidence.
+
+### [Member 4] Data Governance & Security
+
+Member 4 phối hợp với các owner module để đối chiếu ADR 006 với code, kiểm tra KMS và S3 Lifecycle, xây dựng IAM Role Matrix, kiểm tra masked view, và bảo vệ redaction trên DynamoDB/Iceberg. Đây là shared contract xuyên suốt pipeline, không phải quyền sở hữu toàn bộ Lakehouse, MERGE, Gold KPI hay BI. Các kết quả local cần được ghi nhận bằng output tương ứng; IAM negative test và CloudWatch audit cần xác minh trên AWS staging nếu chưa có evidence.
+
 ---
 
 # 9. Kế hoạch triển khai Workshop
@@ -790,6 +841,19 @@ Bắt đầu bằng việc đọc:
 Mục tiêu của giai đoạn này là hiểu hệ thống trước khi chạy lệnh. Người học cần biết từng lớp có source of truth nào, dữ liệu đi đâu và thành phần nào chịu trách nhiệm cho mỗi bước.
 
 ## 9.2. Giai đoạn 2 — Dựng local environment
+
+### Prerequisites và lưu ý an toàn
+
+Local harness có thể chạy mà không deploy AWS thật: LocalStack mô phỏng các AWS API cần thiết, MinIO lưu object, Iceberg REST quản lý catalog và Trino thực thi SQL. Cần Python 3.11 trở lên, Docker Desktop/Compose, Git và virtual environment Python. AWS CLI và CDK CLI chỉ cần khi synth/deploy hoặc kiểm tra AWS staging.
+
+Trên macOS, dùng `python3` nếu lệnh `python` không tồn tại. Nếu pip báo `externally-managed-environment`, cài package trong virtual environment thay vì Python hệ thống. Không commit `.env`, AWS credentials, GHN API token hoặc webhook secret. Trước khi deploy, xác nhận AWS profile và Region. `cdk synth` chỉ tạo/kiểm tra CloudFormation template, chưa thay đổi tài khoản AWS.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+pip install -r cdk/requirements.txt
+```
 
 Khởi động:
 
@@ -875,7 +939,7 @@ Trước khi mở PR:
 - Phân biệt local verification và AWS verification.
 - Chuẩn bị rollback notes.
 
-Member 2 nên review các thay đổi ở Processor/DynamoDB. Member 3 nên review schema và Iceberg MERGE. Tech Lead review kiến trúc, infrastructure và phạm vi PR.
+Owner tương ứng cần review các thay đổi Processor/DynamoDB, schema/Iceberg MERGE và shared data contract; Tech Lead review kiến trúc, infrastructure và phạm vi PR. Không suy diễn ownership chỉ từ nội dung Workshop.
 
 ---
 

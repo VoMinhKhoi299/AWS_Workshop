@@ -1,10 +1,10 @@
 import { worklog } from './data.js';
 import { proposal } from './proposal.js?v=3';
-import { workshop } from './workshop.js?v=3';
+import { workshop } from './workshop.js?v=4';
 import { getLanguage, setLanguage, translate } from './i18n.js?v=2';
 import { worklogForLanguage } from './worklog.en.js';
 import { proposalForLanguage } from './proposal.en.js?v=2';
-import { workshopForLanguage } from './workshop.en.js?v=3';
+import { workshopForLanguage } from './workshop.en.js?v=4';
 
 const app = document.querySelector('#app');
 const currentWorklog = () => worklogForLanguage(getLanguage());
@@ -12,7 +12,7 @@ const state = { section: 'overview', filteredDays: currentWorklog().days, view: 
 const NAV_ITEMS = [...document.querySelectorAll('.nav-item')];
 const esc = (value='') => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
 const safeUrl = (value='') => /^https?:\/\//i.test(value) ? esc(value) : '#';
-const WORKSHOP_GUIDE_PATH = new URL('./assets/workshop/ghn-lakehouse-workshop-detailed.md?v=3', import.meta.url);
+const WORKSHOP_GUIDE_PATH = new URL('./assets/workshop/ghn-lakehouse-workshop-detailed.md?v=4', import.meta.url);
 const WORKSHOP_GUIDE_MENU = [
   { id: 'guide-1', vi: '1. Bắt đầu với Workshop', en: '1. Getting Started with the Workshop' },
   { id: 'guide-2', vi: '2. Bài toán nghiệp vụ và Data Contract', en: '2. Business Problem and Data Contract' },

@@ -1,4 +1,4 @@
-import { workshop as vi } from './workshop.js';
+import { workshop as vi } from './workshop.js?v=4';
 
 const exact = new Map([
   ['Workshop: GHN Logistics Analytics Platform – Data Lakehouse & Apache Iceberg', 'Workshop: GHN Logistics Analytics Platform – Data Lakehouse & Apache Iceberg'],

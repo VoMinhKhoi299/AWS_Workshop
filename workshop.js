@@ -18,6 +18,19 @@ export const workshop = {
     'Kiểm tra masked view, BI data boundary, KMS, S3 lifecycle, IAM boundary và redaction.',
     'Chạy pipeline local trước khi chuẩn bị triển khai AWS staging.'
   ],
+  prerequisites: [
+    'Python >= 3.11, Docker Desktop/Docker Compose, Git và một terminal.',
+    'AWS CLI và AWS CDK CLI chỉ cần khi synth/deploy hoặc kiểm tra AWS staging.',
+    'Biết cơ bản về JSON, SQL, IAM và command line.',
+    'Local harness có thể chạy bằng LocalStack, MinIO, Iceberg REST và Trino mà chưa cần deploy AWS thật.'
+  ],
+  learningPath: [
+    'Hiểu bài toán, data contract và data flow.',
+    'Dựng local environment.',
+    'Chạy ingestion, operational serving và lakehouse.',
+    'Kiểm tra state machine, idempotency, masking và redaction.',
+    'Review kết quả, chuẩn bị staging và cleanup.'
+  ],
   problems: [
     { title: 'Không mất dữ liệu', text: 'S3 Raw được ghi trước khi event vào SQS; DLQ giữ record lỗi; reconciliation bù event thiếu. Replay cần dry-run và không được làm mất payload.' },
     { title: 'Trạng thái đơn chính xác', text: 'SQS FIFO giữ thứ tự theo đơn; Processor và Lakehouse dùng state machine để chống stale event, terminal overwrite và duplicate write.' },
@@ -79,6 +92,39 @@ export const workshop = {
     }
   ],
   chapters: [
+    {
+      id: '5.0',
+      title: 'Bắt Đầu Với Workshop: Bài Toán & Data Flow End-to-End',
+      slug: '5.0-workshop-guide',
+      description: 'Mục tiêu, phạm vi và cách đọc toàn bộ GHN Logistics Analytics Platform',
+      sections: [
+        {
+          title: '1. Workshop này giải quyết bài toán gì?',
+          blocks: [
+            { type: 'paragraph', text: 'GHN Logistics Analytics Platform nhận dữ liệu vận đơn từ GHN, phục vụ hai nhóm nhu cầu: CSKH/Operations cần tra cứu trạng thái hiện tại của một đơn hàng; BI và quản lý cần theo dõi chất lượng giao hàng, tỷ lệ hoàn, lead time và các chỉ số theo ngày, shop hoặc tuyến. Dữ liệu có thể bị trùng, đến sai thứ tự hoặc bị mất trong quá trình truyền, đồng thời payload có thể chứa PII của người nhận.' },
+            { type: 'list', items: [
+              'Ingestion: GHN Webhook → API Gateway/Webhook Receiver → S3 Raw + SQS FIFO.',
+              'Operational serving: Processor + two-level state machine → DynamoDB point lookup và Watchlist.',
+              'Analytical serving: Bronze → Staging → Iceberg Silver → Gold KPI, masked view và QuickSight.',
+              'Cross-cutting controls: KMS, IAM least privilege, lifecycle, masking, redaction, monitoring và budget guardrails.'
+            ] }
+          ]
+        },
+        {
+          title: '2. Kết quả mong đợi sau Workshop',
+          blocks: [
+            { type: 'paragraph', text: 'Sau Workshop, người học không chỉ chạy được pipeline mà còn giải thích được vì sao từng lớp tồn tại, dữ liệu đi qua những đâu và bước nào cần kiểm chứng trước khi chuyển sang AWS staging.' },
+            { type: 'list', items: [
+              'Mô tả được đường đi của một webhook từ GHN đến DynamoDB và Iceberg.',
+              'Phân biệt operational serving với analytical serving.',
+              'Hiểu vai trò của Raw, Bronze, Silver và Gold.',
+              'Giải thích MessageGroupId, state machine, terminal state và idempotency.',
+              'Kiểm tra masked view, data access boundary và redaction.'
+            ] }
+          ]
+        }
+      ]
+    },
     {
       id: '5.1',
       title: 'Tổng Quan Kiến Trúc & ADR 005',
@@ -152,6 +198,34 @@ export const workshop = {
               'Trino 435 (:8080): Engine truy vấn SQL khớp cú pháp với Amazon Athena Engine v3.'
             ] },
             { type: 'code', text: 'cp .env.example .env\ndocker compose up -d\n\n# Khởi tạo S3, DynamoDB, SQS trên LocalStack và bucket warehouse trên MinIO\npython3 scripts/init_local_env.py\npython3 scripts/validate_local_env.py' }
+          ]
+        }
+      ]
+    },
+    {
+      id: '5.2b',
+      title: 'Ingestion: Webhook, SQS FIFO & Reconciliation',
+      slug: '5.2b-ingestion',
+      description: 'Kiểm tra đường đi của event từ GHN callback đến S3 Raw và SQS FIFO',
+      sections: [
+        {
+          title: '1. Webhook-first và Webhook Receiver',
+          blocks: [
+            { type: 'paragraph', text: 'Webhook-first giúp hệ thống phản ứng gần thời gian thực mà không phải poll liên tục toàn bộ đơn đang mở. Webhook Receiver xác thực callback, normalize payload, lưu bản gốc vào S3 Raw và đẩy event đã chuẩn hóa vào SQS FIFO. Receiver không tính KPI và không quyết định current state cuối cùng.' },
+            { type: 'list', items: ['Xác thực HMAC hoặc shared token.', 'Chuẩn hóa callback về internal data contract.', 'Ghi payload vào S3 Raw trước khi đẩy queue.', 'Dùng MessageGroupId = order_code.', 'Không log nguyên payload chứa PII.'] }
+          ]
+        },
+        {
+          title: '2. Chạy webhook mẫu',
+          blocks: [
+            { type: 'code', text: 'python3 scripts/smoke_local_pipeline.py --status delivered --minio' },
+            { type: 'paragraph', text: 'Sau khi chạy, kiểm tra message xuất hiện trong SQS FIFO, object Raw được ghi và Processor có thể đọc event. Với event trùng, kết quả mong đợi là không tạo thêm order state hoặc event row ngoài ý muốn.' }
+          ]
+        },
+        {
+          title: '3. Reconciliation và Watchlist',
+          blocks: [
+            { type: 'paragraph', text: 'Reconciliation đọc các order đang mở từ Watchlist, lấy snapshot mới từ GHN, tính business hash và chỉ gửi event nếu dữ liệu có thay đổi. Fencing lease ngăn hai process cùng xử lý một order; order terminal được loại khỏi các lần đối soát sau.' }
           ]
         }
       ]
@@ -244,6 +318,13 @@ export const workshop = {
           ]
         },
         {
+          title: '3. Operational Serving: Từ Processor Đến DynamoDB',
+          blocks: [
+            { type: 'paragraph', text: 'Trước khi dữ liệu đi vào Iceberg, Processor tạo ra current state phục vụ tra cứu nhanh trong DynamoDB. DynamoDB và Iceberg có mục đích khác nhau: DynamoDB phục vụ point lookup, còn Iceberg phục vụ lịch sử, batch query, KPI và BI.' },
+            { type: 'list', items: ['pk = ORDER#<order_code>; sk = <created_date>.', 'Conditional write chống duplicate và stale update.', 'Terminal state không bị event cũ ghi đè.', 'Record malformed hoặc write failure được đưa vào DLQ.', 'DynamoDB không phải nơi thay thế cho Gold analytics.'] }
+          ]
+        },
+        {
           title: '2. Trích Đoạn SQL MERGE INTO Chuẩn (sql/03_merge_orders.sql)',
           blocks: [{ type: 'code', text: 'MERGE INTO iceberg.ghn_analytics.orders AS target\nUSING (\n    SELECT ...\n    FROM (\n        SELECT enriched.*,\n            ROW_NUMBER() OVER (\n                PARTITION BY order_code, created_date\n                ORDER BY\n                    is_terminal DESC,\n                    CASE WHEN is_terminal THEN ingest_time END ASC NULLS LAST,\n                    delivery_attempt DESC,\n                    phase_rank DESC,\n                    updated_at DESC\n            ) AS rn\n        FROM (...) enriched\n    )\n    WHERE rn = 1\n) AS source\nON target.created_date = source.created_date\n   AND target.order_code = source.order_code\nWHEN MATCHED AND (\n    COALESCE(target.is_redacted, false) = false AND target.is_terminal = false AND (\n        source.is_terminal = true OR\n        source.delivery_attempt > target.delivery_attempt OR\n        (source.delivery_attempt = target.delivery_attempt AND (\n            source.phase_rank > target.phase_rank OR\n            (source.phase_rank = target.phase_rank AND source.updated_at > target.updated_at)\n        ))\n    )\n) THEN\n    UPDATE SET\n        status = source.status,\n        is_terminal = source.is_terminal,\n        delivery_attempt = source.delivery_attempt,\n        phase_rank = source.phase_rank,\n        weight = COALESCE(source.weight, target.weight),\n        cod_amount = COALESCE(source.cod_amount, target.cod_amount),\n        ingested_at = current_timestamp\nWHEN NOT MATCHED THEN\n    INSERT (...);' }]
         }
@@ -330,6 +411,51 @@ VACUUM ghn_analytics.delivery_kpis;` },
       ]
     },
     {
+      id: '5.7b',
+      title: 'Security & Governance: KMS, IAM, Redaction và PII Audit',
+      slug: '5.7b-security-governance',
+      description: 'Bảo vệ dữ liệu và kiểm soát quyền truy cập xuyên suốt pipeline',
+      sections: [
+        {
+          title: '1. Encryption và S3 Lifecycle',
+          blocks: [
+            { type: 'paragraph', text: 'S3 Raw và S3 Curated sử dụng các Customer Managed KMS Keys riêng theo domain dữ liệu, bật automatic rotation, Block Public Access, SSL enforcement và versioning.' },
+            { type: 'list', items: ['Raw: S3 Standard trong 30 ngày đầu.', 'Sau 30 ngày: chuyển sang Glacier.', 'Sau 365 ngày: expire theo lifecycle rule.', 'Object Glacier phải được restore trước khi replay hoặc backfill.', 'DynamoDB/SQS dùng AWS-managed KMS encryption theo scope đã chốt.'] },
+            { type: 'code', text: 'cdk synth --app "python3 cdk/app.py"' }
+          ]
+        },
+        {
+          title: '2. IAM Role Matrix và Least Privilege',
+          blocks: [
+            { type: 'table', headers: ['Persona', 'Được phép', 'Không được phép'], rows: [
+              ['BI Analyst', 'orders_masked, delivery_kpis', 'orders gốc, Raw, Bronze, DynamoDB PII'],
+              ['CSKH/Operations', 'Point lookup order theo nghiệp vụ', 'Scan tùy ý toàn bộ Raw/Silver'],
+              ['Processor', 'Đọc event, ghi DynamoDB/Bronze, gửi DLQ', 'Quản trị toàn bộ account'],
+              ['Reconciler', 'Watchlist, recon state, Raw, SQS', 'Quyền BI không cần thiết'],
+              ['Security/Compliance', 'Audit và redaction theo approval', 'Dùng quyền audit cho hoạt động thường ngày']
+            ] },
+            { type: 'paragraph', text: 'IAM Role Matrix là access contract. Negative test Analyst query bảng orders gốc cần được xác minh trên AWS staging sau khi role và policy thật được triển khai.' }
+          ]
+        },
+        {
+          title: '3. Right-to-be-Forgotten và Redaction',
+          blocks: [
+            { type: 'paragraph', text: 'Khi yêu cầu xóa PII hợp lệ được phê duyệt, hệ thống không xóa toàn bộ order record. Các trường PII được thay bằng REDACTED để vẫn giữ số liệu nghiệp vụ, lịch sử và khả năng audit.' },
+            { type: 'code', text: 'python3 scripts/redact_order.py <ORDER_CODE> --created-date YYYY-MM-DD\npython3 scripts/redact_order.py <ORDER_CODE> --created-date YYYY-MM-DD --apply' },
+            { type: 'list', items: ['Mặc định là dry-run.', '--apply mới thay đổi DynamoDB và Iceberg.', 'Đặt is_redacted=true và redacted_at.', 'Chạy lặp lại phải báo already-redacted.', 'Processor và Iceberg MERGE không được khôi phục PII sau đó.'] }
+          ]
+        },
+        {
+          title: '4. PII Scan và Log Hygiene',
+          blocks: [
+            { type: 'paragraph', text: 'PII scan kiểm tra masked view, Gold SQL, BI SQL, sanitized fixtures và log pattern của Lambda.' },
+            { type: 'code', text: 'python3 scripts/scan_pii.py\npython3 scripts/validate_contract_fixtures.py' },
+            { type: 'paragraph', text: 'Log nên ghi order_code, status, source, error reason và timestamp; không ghi nguyên order payload chứa to_name, to_phone hoặc to_address.' }
+          ]
+        }
+      ]
+    },
+    {
       id: '5.8',
       title: 'Hạ Tầng AWS CDK & Step Functions',
       slug: '5.8-aws-cdk',
@@ -337,7 +463,7 @@ VACUUM ghn_analytics.delivery_kpis;` },
       sections: [
         {
           title: 'Trạng Thái Hiện Tại',
-          blocks: [{ type: 'paragraph', text: 'Toàn bộ 5 CDK Stack (BaseStack, IngestionStack, ProcessingStack, AnalyticsStack, MonitoringStack) đã hoàn thiện mã nguồn Python, vượt qua bộ kiểm thử template assertion (tests/test_analytics_stack.py) và cdk synth, hiện đang trong quá trình deploy lên môi trường AWS Staging.' }]
+          blocks: [{ type: 'paragraph', text: 'Phân biệt trạng thái kiểm chứng theo từng môi trường: kiểm tra source và template bằng test/cdk synth là local verification; chỉ ghi nhận AWS Staging đã deploy khi có trạng thái stack hoặc evidence tương ứng. cdk synth không tạo hay thay đổi tài nguyên AWS.' }]
         },
         {
           title: '1. Cấu Trúc cdk/stacks/analytics_stack.py',
@@ -367,6 +493,51 @@ VACUUM ghn_analytics.delivery_kpis;` },
       ]
     },
     {
+      id: '5.8b',
+      title: 'Troubleshooting & Reflection',
+      slug: '5.8b-troubleshooting',
+      description: 'Các lỗi thực tế, cách xử lý và bài học rút ra khi chạy Workshop',
+      sections: [
+        {
+          title: '1. Các lỗi thường gặp khi chuẩn bị môi trường',
+          blocks: [
+            { type: 'table', headers: ['Hiện tượng', 'Nguyên nhân', 'Cách xử lý'], rows: [
+              ['python: command not found', 'macOS chỉ có python3', 'Dùng python3 hoặc tạo virtual environment'],
+              ['externally-managed-environment', 'PEP 668 chặn pip system-wide', 'Dùng virtual environment, không dùng pip global'],
+              ['cdk: command not found', 'Chưa cài AWS CDK CLI', 'Cài AWS CDK CLI bằng npm'],
+              ['No module named aws_cdk', 'Chưa cài CDK Python library', 'Cài cdk/requirements.txt trong venv'],
+              ['Docker service không healthy', 'Docker chưa chạy hoặc port bị chiếm', 'Kiểm tra docker compose ps và logs']
+            ] }
+          ]
+        },
+        {
+          title: '2. Các lỗi liên quan đến data và masking',
+          blocks: [
+            { type: 'table', headers: ['Hiện tượng', 'Nguyên nhân', 'Cách xử lý'], rows: [
+              ['orders_masked hiện PII cũ', 'Trino fallback dùng table snapshot', 'Chạy lại scripts/verify_bi_kpis.py'],
+              ['PII quay lại sau MERGE', 'Write path chưa kiểm tra is_redacted', 'Kiểm tra schema, MERGE và local runner'],
+              ['Redaction chạy lại vẫn update', 'Script chưa kiểm tra trạng thái', 'Kết quả đúng phải là already-redacted'],
+              ['Athena AccessDenied', 'Role thiếu quyền hoặc đọc protected table', 'Đối chiếu IAM Role Matrix']
+            ] }
+          ]
+        },
+        {
+          title: '3. Reflection sau Workshop',
+          blocks: [
+            { type: 'paragraph', text: 'Điểm khó nhất của project không nằm ở việc gọi từng AWS service riêng lẻ, mà ở việc giữ cho các lớp cùng tuân theo một data contract. Một thay đổi ở Processor có thể ảnh hưởng DynamoDB, Bronze và Iceberg; một thay đổi schema có thể ảnh hưởng MERGE, BI và migration.' },
+            { type: 'list', items: ['IaC giúp infrastructure có thể review và tái lập.', 'Local harness giúp phát hiện lỗi trước khi dùng AWS credit.', 'Idempotency cần có từ SQS đến Iceberg.', 'Masking không thay thế IAM.', 'Redaction cần được bảo vệ ở mọi write path.', 'Local verification không được trình bày thành production evidence.'] }
+          ]
+        },
+        {
+          title: '4. Đóng góp cá nhân — Member 4',
+          blocks: [
+            { type: 'paragraph', text: 'Member 4 tập trung vào Data Governance và Security/Compliance: đối chiếu ADR 006 với code, kiểm tra KMS và S3 Lifecycle, xây dựng IAM Role Matrix, kiểm tra masked view, thiết kế redaction cho DynamoDB/Iceberg, thêm is_redacted fence, viết PII scan và kiểm tra log không in nguyên order payload. Các thay đổi liên quan Processor/Iceberg là shared contract và cần owner module review.' },
+            { type: 'list', items: ['Ghi lại kết quả cdk synth và Raw lifecycle template từ lần kiểm tra hiện tại.', 'Ghi lại kết quả Masked BI verification, redaction/idempotency trên local và PII scan từ output thực tế.', 'IAM negative test và CloudWatch audit cần xác minh trên AWS staging nếu chưa có evidence tương ứng.'] }
+          ]
+        }
+      ]
+    },
+    {
       id: '5.9',
       title: 'Kiểm Thử Tự Động & Chaos Testing',
       slug: '5.9-testing',
@@ -376,7 +547,7 @@ VACUUM ghn_analytics.delivery_kpis;` },
           title: '1. Kiểm Thử Unit Tests & Lint (Không Cần Mạng / Docker)',
           blocks: [
             { type: 'code', text: 'ruff check src cdk tests scripts\npytest -m "not integration and not e2e"\npython3 run_tests.py' },
-            { type: 'paragraph', text: 'Kết quả đạt 69/69 unit test cases PASSED 100%, bao phủ: chuẩn hóa trạng thái, tính delivery_attempt từ mảng log, bảo vệ terminal state, chống out-of-order stale, clock skew, retry loop, projection Bronze → Staging và CDK template assertions.' }
+            { type: 'paragraph', text: 'Ghi nhận kết quả và số lượng test trực tiếp từ output của lần chạy hiện tại; không dùng số liệu cũ làm bằng chứng. Bộ kiểm thử bao phủ chuẩn hóa trạng thái, delivery_attempt, terminal state, stale/out-of-order event, clock skew, retry, Bronze → Staging và CDK template assertions.' }
           ]
         },
         {
@@ -528,5 +699,3 @@ done` },
     }
   ]
 };
-
-workshop.chapters = workshop.chapters.filter(chapter => ['5.9', '5.10', '5.11'].includes(chapter.id));
