@@ -1,0 +1,482 @@
+const workshopBase = 'https://nguyendinhtanloc-org.github.io/ndtloc_fcaj/5-workshop/';
+const workshopImages = 'https://nguyendinhtanloc-org.github.io/ndtloc_fcaj/images/5-Workshop/';
+
+export const workshop = {
+  title: 'Workshop: GHN Logistics Analytics Platform – Data Lakehouse & Apache Iceberg',
+  sourceUrl: `${workshopBase}`,
+  metadata: [
+    { label: 'Mã nguồn Workshop', value: 'aws-workshop', url: 'https://github.com/nguyendinhtanloc-Org/aws-workshop/' },
+    { label: 'Vai trò trực tiếp thực hiện', value: 'Member 3 – Data Lakehouse & Athena Iceberg Engineer (Nguyễn Đình Tấn Lộc)' },
+    { label: 'Trạng thái triển khai', value: 'Đã kiểm thử hoàn chỉnh trên môi trường Local Docker (LocalStack + MinIO + Iceberg REST + Trino 435) với 69/69 Unit Tests & 6/6 Chaos Tests; hạ tầng AWS CDK (Python) đã vượt qua cdk synth và đang trong quá trình triển khai lên AWS Staging.' }
+  ],
+  modules: {
+    headers: ['Module', 'Phụ trách', 'Thành phần cốt lõi'],
+    rows: [
+      ['Module 01', 'Member 1 (Tech Lead & Webhook)', 'Docker Compose Harness, API Gateway + HMAC-SHA256 Webhook Receiver, S3 Raw, SQS FIFO, Reconciliation Lambda'],
+      ['Module 02', 'Member 2 (Serving & State Machine)', 'Lambda Processor, Two-Level State Machine (transformer.py), DynamoDB Orders (ddb_writer.py, < 15 ms)'],
+      ['Module 03 (Trọng tâm)', 'Member 3 – Nguyễn Đình Tấn Lộc', 'Medallion Data Lakehouse trên Apache Iceberg (Bronze → Staging → Silver → Gold), Trino/Athena v3 SQL MERGE INTO, OPTIMIZE/VACUUM, AWS CDK AnalyticsStack & Step Functions'],
+      ['Module 04', 'Member 4 (Security & Compliance)', 'Luật 91/2025/QH15, KMS CMK, S3 Lifecycle, Masking View orders_masked, redact_order.py (REDACTED)'],
+      ['Module 05', 'Member 5 (QA, Chaos & BI)', 'Simulator 10.000 đơn, 6 kịch bản Chaos Test (TC-01 → TC-06), Amazon QuickSight KPI Dashboard']
+    ]
+  },
+  figures: [
+    {
+      src: './assets/images/proposal/aws-architecture.png',
+      alt: 'Kiến trúc tổng thể GHN Logistics Analytics Platform trên AWS',
+      caption: 'Kiến trúc Tổng thể Serverless Dual-Path Data Lakehouse trên AWS (ap-southeast-1)',
+      links: [{ label: 'Tải file sơ đồ draw.io (.xml)', url: 'https://nguyendinhtanloc-org.github.io/ndtloc_fcaj/files/aws-architecture.drawio.xml' }]
+    },
+    {
+      src: './assets/images/proposal/ghn-lakehouse-medallion.svg',
+      alt: 'Kiến trúc Module 03 – Apache Iceberg Medallion Lakehouse',
+      caption: 'Kiến trúc Module 03 – Apache Iceberg Medallion Lakehouse'
+    }
+  ],
+  chapters: [
+    {
+      id: '5.1',
+      title: 'Tổng Quan Kiến Trúc & ADR 005',
+      slug: '5.1-workshop-overview',
+      description: 'Kiến trúc 5 module & lý do chọn Athena v3 Serverless Iceberg thay Glue PySpark',
+      sections: [
+        {
+          title: '1. Bối Cảnh & Vai Trò Của Module 03 (Data Lakehouse)',
+          blocks: [
+            { type: 'paragraph', text: 'Trong dự án GHN Logistics Analytics Platform (aws-workshop), dữ liệu vận đơn có 3 đặc điểm khó:' },
+            { type: 'list', items: [
+              'Quy mô: ~30.000 đơn/ngày (~1.250 bản ghi/giờ), 60.000–90.000 đơn đang mở đồng thời.',
+              'Dữ liệu có biến đổi trạng thái (Mutable): Mỗi đơn chuyển qua 5–7 trạng thái trước khi kết thúc, nên cần khả năng ACID Upsert theo từng dòng (MERGE INTO) thay vì chỉ ghi file Parquet thuần.',
+              'Sự kiện đến lệch thứ tự (Out-of-Order & Clock Skew): Webhook có thể đến muộn hoặc lặp lại ngoài cửa sổ 5 phút của SQS FIFO.'
+            ] },
+            { type: 'paragraph', text: 'Với vai trò Member 3 – Data Lakehouse & Athena Iceberg Engineer, tôi phụ trách toàn bộ tầng Medallion Lakehouse trên chuẩn bảng mở Apache Iceberg: chuyển hóa dữ liệu từ Bronze → Bronze Staging → Silver (order_events, orders) → Gold (delivery_kpis, shop_daily_kpis, route_kpis).' },
+            { type: 'image', src: './assets/images/proposal/aws-architecture.png', alt: 'Kiến trúc AWS — GHN Logistics Analytics Platform', caption: 'Hình 1: Kiến trúc Tổng thể Serverless Dual-Path Data Lakehouse trên AWS (ap-southeast-1)', links: [{ label: 'Tải file sơ đồ draw.io (.xml)', url: 'https://nguyendinhtanloc-org.github.io/ndtloc_fcaj/files/aws-architecture.drawio.xml' }] }
+          ]
+        },
+        {
+          title: '2. Quyết Định Kiến Trúc ADR 005: Tại Sao Chọn Athena v3 Serverless Iceberg Thay Cho Glue PySpark?',
+          blocks: [
+            { type: 'table', headers: ['Tiêu chí', 'AWS Glue 5.0 PySpark (Định kỳ)', 'Amazon Athena Engine v3 + Apache Iceberg (Đã chọn)'], rows: [
+              ['Cơ chế tính phí', 'Tính theo DPU-giờ (tối thiểu 2 DPUs + thời gian khởi động 2–3 phút)', 'Tính theo dữ liệu quét ($5.00 / TB), kết hợp Partition Pruning'],
+              ['Chi phí ước tính (30k đơn/ngày)', '$30 – $60 / tháng', '< $2.00 / tháng (tiết kiệm > 90% chi phí compute)'],
+              ['Cold-start', '2 – 3 phút mỗi lần bật cụm Spark', '0 giây (Serverless SQL ngay lập tức)'],
+              ['Tương thích Local Dev', 'Phải dựng cụm Spark cục bộ nặng nề', 'Dùng Trino 435 trên Docker khớp cú pháp 100% với Athena v3'],
+              ['Hỗ trợ ACID & Maintenance', 'Hỗ trợ', 'Hỗ trợ đầy đủ MERGE INTO, UPDATE, OPTIMIZE BIN_PACK, VACUUM']
+            ] }
+          ]
+        },
+        {
+          title: '3. Danh Sách Mã Nguồn Sở Hữu (Member 3)',
+          blocks: [
+            { type: 'list', items: [
+              'SQL DDL/DML/Maintenance (sql/): 01_create_iceberg_tables.sql, 02_merge_order_events.sql, 03_merge_orders.sql, 04_maintenance.sql, 06_create_local_lakehouse.sql, 07_refresh_gold_kpis.sql, 09_refresh_shop_daily_kpis.sql, 10_refresh_route_kpis.sql.',
+              'Runtime & Scripts: src/shared/trino_client.py, src/lambda/processor/bronze.py, scripts/init_lakehouse_local.py, scripts/project_bronze_to_staging.py, scripts/run_lakehouse_local.py, scripts/demo_lakehouse_dataset.py, scripts/validate_lakehouse.py.',
+              'Hạ tầng AWS CDK & Kiểm thử: cdk/stacks/analytics_stack.py, tests/test_lakehouse_projection.py, tests/test_analytics_stack.py.'
+            ] }
+          ]
+        }
+      ]
+    },
+    {
+      id: '5.2',
+      title: 'Chuẩn Bị Môi Trường Local Docker',
+      slug: '5.2-prerequisite',
+      description: 'Cài đặt Python, Docker Compose (LocalStack, MinIO, Iceberg REST, Trino 435)',
+      sections: [
+        {
+          title: '1. Yêu Cầu Công Cụ',
+          blocks: [
+            { type: 'paragraph', text: 'Để chạy toàn bộ pipeline Lakehouse ở máy cục bộ (không tốn phí AWS khi phát triển và kiểm thử), cần chuẩn bị:' },
+            { type: 'list', items: ['Python >= 3.11', 'Docker Desktop / Docker Compose', 'AWS CLI v2 & AWS CDK CLI (dùng khi synth/deploy lên AWS)'] }
+          ]
+        },
+        {
+          title: '2. Clone Mã Nguồn & Cài Đặt Môi Trường Python',
+          blocks: [{ type: 'code', text: 'git clone https://github.com/nguyendinhtanloc-Org/aws-workshop.git\ncd aws-workshop\n\npython3 -m venv venv\nsource venv/bin/activate          # Windows: .\\venv\\Scripts\\Activate.ps1\npip install -r requirements-dev.txt' }]
+        },
+        {
+          title: '3. Khởi Động Docker Compose Harness (4 Containers)',
+          blocks: [
+            { type: 'paragraph', text: 'Môi trường local giả lập đầy đủ hạ tầng AWS với 4 container có healthcheck:' },
+            { type: 'list', items: [
+              'LocalStack (:4566): Giả lập S3 Raw, DynamoDB (orders, watchlist, state), SQS FIFO & DLQ.',
+              'MinIO (:9000 / Console :9001): Lưu trữ Object Storage cho bucket warehouse (Bronze JSON, Iceberg Parquet & Metadata).',
+              'Iceberg REST Catalog (:8181): Quản lý metadata catalog Apache Iceberg (tương đương AWS Glue Data Catalog).',
+              'Trino 435 (:8080): Engine truy vấn SQL khớp cú pháp với Amazon Athena Engine v3.'
+            ] },
+            { type: 'code', text: 'cp .env.example .env\ndocker compose up -d\n\n# Khởi tạo S3, DynamoDB, SQS trên LocalStack và bucket warehouse trên MinIO\npython3 scripts/init_local_env.py\npython3 scripts/validate_local_env.py' }
+          ]
+        }
+      ]
+    },
+    {
+      id: '5.3',
+      title: 'Khởi Tạo Lakehouse & Bảng Apache Iceberg (DDL)',
+      slug: '5.3-iceberg-ddl',
+      description: 'Tạo schema bronze_staging, ghn_analytics và các bảng Iceberg phân vùng',
+      sections: [
+        {
+          title: '1. Kiến Trúc Bảng Theo Mô Hình Medallion',
+          blocks: [
+            { type: 'paragraph', text: 'Hệ thống Lakehouse sử dụng 2 schema chính (bronze_staging và ghn_analytics) với phân vùng theo ngày (days(created_date)) và bucketing (bucket(order_code, 16)) nhằm tối ưu Partition Pruning cho Athena v3 / Trino:' },
+            { type: 'table', headers: ['Schema & Bảng', 'Tầng', 'Mục đích & Chiến lược phân vùng'], rows: [
+              ['bronze_staging.ghn_events', 'Bronze Metadata', 'Lưu metadata bất biến của mọi sự kiện nhận được cùng cột cuối raw_uri trỏ tới JSON gốc'],
+              ['bronze_staging.normalized_orders', 'Bronze Staging', 'Dữ liệu phẳng đã ép kiểu chuẩn (timestamp, date, decimal), bổ sung delivery_attempt, phase_rank, lead_time_hours'],
+              ['bronze_staging.quarantine_records', 'Quarantine', 'Cách ly mọi bản ghi lỗi kiểu dữ liệu hoặc vi phạm luật chất lượng kèm failed_rules và raw_uri'],
+              ['ghn_analytics.order_events', 'Silver (Log)', 'Nhật ký chuyển trạng thái append-only, duy nhất theo (order_code, status, updated_at, created_date)'],
+              ['ghn_analytics.orders', 'Silver (Current)', 'Đúng 1 dòng trạng thái hiện hành chuẩn nhất cho mỗi (order_code, created_date)'],
+              ['ghn_analytics.delivery_kpis', 'Gold (KPI)', 'Tổng hợp KPI theo ngày (total_orders, delivered_orders, returned_orders, avg_lead_time_hours, total_cod_amount), 0 cột PII'],
+              ['ghn_analytics.dim_shops / dim_provinces / dim_services', 'Star Schema', 'Các bảng chiều (Dimensions) đồng bộ idempotent qua scripts/sync_dimensions.py']
+            ] }
+          ]
+        },
+        {
+          title: '2. Khởi Tạo Tự Động Qua Script init_lakehouse_local.py',
+          blocks: [
+            { type: 'paragraph', text: 'Chạy script khởi tạo bảng Iceberg trên Trino local (đọc từ sql/06_create_local_lakehouse.sql và tự động ALTER TABLE nâng cấp schema an toàn khi có cột mới):' },
+            { type: 'code', text: 'python3 scripts/init_lakehouse_local.py\npython3 scripts/sync_dimensions.py --target local' },
+            { type: 'paragraph', text: 'Kết quả kỳ vọng:' },
+            { type: 'code', text: '[PASS] Local Iceberg schemas and tables initialized\n  bronze_staging.ghn_events\n  bronze_staging.normalized_orders\n  bronze_staging.quarantine_records\n  ghn_analytics.delivery_kpis\n  ghn_analytics.order_events\n  ghn_analytics.orders' }
+          ]
+        }
+      ]
+    },
+    {
+      id: '5.4',
+      title: 'Luồng Bronze & Bronze Staging Projection',
+      slug: '5.4-bronze-staging',
+      description: 'Lưu JSON bất biến, cách ly dữ liệu lỗi và chiếu dữ liệu sang Staging',
+      sections: [
+        {
+          title: '1. Tách Biệt Bronze Bất Biến Và Bronze Staging Có Thể Dựng Lại',
+          blocks: [
+            { type: 'paragraph', text: 'Một nguyên tắc quan trọng trong thiết kế Lakehouse của dự án là không bao giờ đánh mất dữ liệu gốc:' },
+            { type: 'list', items: [
+              'src/lambda/processor/bronze.py lưu nguyên bản JSON sự kiện vào s3://warehouse/bronze_staging/raw/<event_date>_<ingest_time>_<event_id>.json và ghi 1 dòng metadata vào iceberg.bronze_staging.ghn_events (chứa raw_sha256 và raw_uri).',
+              'Trường raw_uri được giữ xuyên suốt từ Bronze → Staging → Silver (order_events, orders) để truy vết nguồn gốc (Data Lineage) bất cứ lúc nào.'
+            ] }
+          ]
+        },
+        {
+          title: '2. Nạp Dữ Liệu Mẫu & Chiếu Sang Bronze Staging',
+          blocks: [
+            { type: 'subheading', text: 'Bước 1: Bắn sự kiện Webhook mẫu vào đường ống Local' },
+            { type: 'code', text: 'python3 scripts/smoke_local_pipeline.py --status delivered --minio' },
+            { type: 'paragraph', text: 'Script này giả lập 1 webhook GHN, đẩy vào SQS FIFO LocalStack, chạy Lambda Processor ghi đồng thời sang DynamoDB và MinIO Bronze, sau đó bắn lặp lại bản tin trùng để kiểm chứng idempotency (duplicate = 1).' },
+            { type: 'subheading', text: 'Bước 2: Chạy project_bronze_to_staging.py' },
+            { type: 'code', text: 'python3 scripts/project_bronze_to_staging.py --date $(date -u +%F)' },
+            { type: 'paragraph', text: 'Bên dưới script thực hiện 4 việc:' },
+            { type: 'list', ordered: true, items: [
+              'Đọc danh sách sự kiện mới từ iceberg.bronze_staging.ghn_events và tải JSON tương ứng theo raw_uri trên MinIO/S3.',
+              'Kiểm tra chất lượng dữ liệu (dùng thư viện src/glue/lib/quality.py); nếu bản ghi vi phạm schema hoặc sai giá trị, cách ly ngay vào iceberg.bronze_staging.quarantine_records mà không làm sập cả batch.',
+              'Tái sử dụng đúng hàm _compute_delivery_attempt() và bảng PHASE_RANK của transformer.py để tính delivery_attempt, phase_rank, lead_time_hours và ép kiểu tiền tệ sang Decimal.',
+              'Chạy lệnh MERGE INTO iceberg.bronze_staging.normalized_orders ON t.event_id = s.event_id đảm bảo chạy lại nhiều lần vẫn idempotent.'
+            ] }
+          ]
+        }
+      ]
+    },
+    {
+      id: '5.5',
+      title: 'Tầng Silver & Two-Level State Machine',
+      slug: '5.5-silver-merge',
+      description: 'Xử lý order_events bất biến và orders chống clock-skew / stale out-of-order',
+      sections: [
+        {
+          title: '1. Bốn Bài Toán Kỹ Thuật Đã Giải Quyết Ở Tầng Silver',
+          blocks: [
+            { type: 'list', ordered: true, items: [
+              'Bảo vệ trạng thái kết thúc & vòng lặp giao lại: Chỉ 7 nhóm trạng thái (delivered, returned, cancel/cancelled, exception, lost, damage, scrap) có is_terminal = true. Trạng thái delivery_fail không phải terminal, nhờ đó lần giao lại (delivery_attempt = 2) vẫn ghi đè hợp lệ lên lần giao lỗi (delivery_attempt = 1).',
+              'Pre-deduplication chống clock-skew bằng Window Function ROW_NUMBER():'
+            ] },
+            { type: 'code', text: 'ROW_NUMBER() OVER (\n    PARTITION BY order_code, created_date\n    ORDER BY\n        is_terminal DESC,\n        CASE WHEN is_terminal THEN ingest_time END ASC NULLS LAST,\n        delivery_attempt DESC,\n        phase_rank DESC,\n        updated_at DESC\n) AS rn' },
+            { type: 'list', ordered: true, start: 3, items: [
+              'Chống lỗi cardinality của Iceberg MERGE ngoài cửa sổ 5 phút SQS FIFO: Ở bảng silver.order_events (sql/02_merge_order_events.sql), câu lệnh gom nhóm theo đúng khóa nghiệp vụ GROUP BY order_code, status, updated_at, created_date (chọn min(event_id)), đảm bảo 1 dòng đích chỉ khớp tối đa 1 dòng nguồn.',
+              'Giữ nguyên dữ liệu enrichment bằng COALESCE & Bảo vệ bản ghi REDACTED: Khi webhook cập nhật trạng thái bị thiếu weight hoặc cod_amount, COALESCE(source.weight, target.weight) giữ nguyên giá trị đã biết; đồng thời điều kiện COALESCE(target.is_redacted, false) = false bảo vệ tuyệt đối các đơn đã thực thi quyền xóa PII.'
+            ] }
+          ]
+        },
+        {
+          title: '2. Trích Đoạn SQL MERGE INTO Chuẩn (sql/03_merge_orders.sql)',
+          blocks: [{ type: 'code', text: 'MERGE INTO iceberg.ghn_analytics.orders AS target\nUSING (\n    SELECT ...\n    FROM (\n        SELECT enriched.*,\n            ROW_NUMBER() OVER (\n                PARTITION BY order_code, created_date\n                ORDER BY\n                    is_terminal DESC,\n                    CASE WHEN is_terminal THEN ingest_time END ASC NULLS LAST,\n                    delivery_attempt DESC,\n                    phase_rank DESC,\n                    updated_at DESC\n            ) AS rn\n        FROM (...) enriched\n    )\n    WHERE rn = 1\n) AS source\nON target.created_date = source.created_date\n   AND target.order_code = source.order_code\nWHEN MATCHED AND (\n    COALESCE(target.is_redacted, false) = false AND target.is_terminal = false AND (\n        source.is_terminal = true OR\n        source.delivery_attempt > target.delivery_attempt OR\n        (source.delivery_attempt = target.delivery_attempt AND (\n            source.phase_rank > target.phase_rank OR\n            (source.phase_rank = target.phase_rank AND source.updated_at > target.updated_at)\n        ))\n    )\n) THEN\n    UPDATE SET\n        status = source.status,\n        is_terminal = source.is_terminal,\n        delivery_attempt = source.delivery_attempt,\n        phase_rank = source.phase_rank,\n        weight = COALESCE(source.weight, target.weight),\n        cod_amount = COALESCE(source.cod_amount, target.cod_amount),\n        ingested_at = current_timestamp\nWHEN NOT MATCHED THEN\n    INSERT (...);' }]
+        }
+      ]
+    },
+    {
+      id: '5.6',
+      title: 'Tầng Gold KPIs & Bảo Trì',
+      slug: '5.6-gold-maintenance',
+      description: 'Tổng hợp KPIs và bảo trì bảng Iceberg bằng OPTIMIZE / VACUUM',
+      sections: [
+        {
+          title: '1. Tổng Hợp Tầng Gold (0 Cột PII)',
+          blocks: [
+            { type: 'paragraph', text: 'Từ tầng Silver đã chuẩn hóa, pipeline chạy lệnh MERGE INTO nguyên tử (sql/07_refresh_gold_kpis.sql, sql/09_refresh_shop_daily_kpis.sql, sql/10_refresh_route_kpis.sql) để tổng hợp 3 bảng Gold phục vụ BI:' },
+            { type: 'list', items: [
+              'ghn_analytics.delivery_kpis: Tổng đơn, số đơn giao thành công, hoàn hàng, giao thất bại, FADR (First-Attempt Delivery Rate), Return Rate, Avg Lead Time (hours), tổng COD và cước phí theo ngày.',
+              'ghn_analytics.shop_daily_kpis: Bảng xếp hạng hiệu suất theo từng Shop (Shop Leaderboard).',
+              'ghn_analytics.route_kpis: Ma trận hiệu suất và tỷ lệ SLA theo tuyến tỉnh/thành (Route Heatmap).'
+            ] },
+            { type: 'subheading', text: 'Chạy pipeline Silver + Gold ở Local' },
+            { type: 'code', text: 'python3 scripts/run_lakehouse_local.py --date $(date -u +%F) --gold' }
+          ]
+        },
+        {
+          title: '2. Bảo Trì Iceberg Hàng Ngày (sql/04_maintenance.sql)',
+          blocks: [
+            { type: 'paragraph', text: 'Do các đợt MERGE hằng giờ tạo ra nhiều file Parquet nhỏ (small files problem) và tích lũy snapshot metadata, bảng Iceberg cần được nén và dọn dẹp định kỳ vào 02:00 AM ICT (tách hoàn toàn khỏi khung giờ MERGE để tránh xung đột commit Iceberg OCC):' },
+            { type: 'code', text: `-- 1. Dọn rolling buffer của Staging (> 7 ngày) và Quarantine (> 30 ngày)
+DELETE FROM bronze_staging.normalized_orders
+WHERE ingest_time < current_timestamp - INTERVAL '7' DAY;
+
+DELETE FROM bronze_staging.quarantine_records
+WHERE ingest_time < current_timestamp - INTERVAL '30' DAY;
+
+-- 2. Gộp file Parquet nhỏ (Bin-pack Compaction)
+OPTIMIZE ghn_analytics.orders REWRITE DATA USING BIN_PACK;
+OPTIMIZE ghn_analytics.order_events REWRITE DATA USING BIN_PACK;
+OPTIMIZE ghn_analytics.delivery_kpis REWRITE DATA USING BIN_PACK;
+
+-- 3. Xóa các snapshot lịch sử quá hạn (> 7 ngày)
+VACUUM ghn_analytics.orders;
+VACUUM ghn_analytics.order_events;
+VACUUM ghn_analytics.delivery_kpis;` },
+            { type: 'paragraph', text: 'Chạy tương đương trên Trino local:' },
+            { type: 'code', text: 'python3 scripts/run_lakehouse_local.py --maintain --retention 7d' }
+          ]
+        }
+      ]
+    },
+    {
+      id: '5.7',
+      title: 'Masking View & QuickSight BI',
+      slug: '5.7-masking-bi',
+      description: 'Che mờ PII theo Luật 91/2025 và hiển thị bộ 7 KPI trên QuickSight',
+      sections: [
+        {
+          title: '1. Che Mờ Dữ Liệu Cá Nhân (PII Masking View)',
+          blocks: [
+            { type: 'paragraph', text: 'Để tuân thủ Luật Bảo vệ Dữ liệu Cá nhân 91/2025/QH15 (Module 04 phối hợp cùng tầng Lakehouse của Module 03), nhóm Analyst / BI không được phép truy vấn trực tiếp bảng gốc ghn_analytics.orders mà chỉ truy vấn qua:' },
+            { type: 'list', items: [
+              'Các bảng Gold (0 cột PII): delivery_kpis, shop_daily_kpis, route_kpis.',
+              'View che mờ ghn_analytics.orders_masked (sql/05_create_masked_views.sql): to_phone → 090*****89; to_name → N***; giữ nguyên chuỗi REDACTED đối với các đơn đã thực thi quyền được xóa (scripts/redact_order.py --apply).'
+            ] }
+          ]
+        },
+        {
+          title: '2. Bộ 7 KPI Phân Tích Trên Amazon QuickSight (quicksight/kpi_queries.sql)',
+          blocks: [
+            { type: 'paragraph', text: 'Kết nối Amazon Athena v3 Workgroup (ghn-analytics) tới Amazon QuickSight để hiển thị 7 nhóm KPI chính:' },
+            { type: 'list', ordered: true, items: [
+              'First-Attempt Delivery Rate (FADR %)',
+              'Return Rate (%) theo cohort 7–10 ngày',
+              'On-Time Delivery Rate (OTDR / SLA %)',
+              'Pick-to-Delivery Lead Time (giờ)',
+              'Shop Leaderboard (hiệu suất giao hàng theo từng Shop)',
+              'Route Heatmap (tỷ lệ giao thành công và cước phí theo tuyến tỉnh)',
+              'Tổng doanh thu cước phí & COD theo ngày'
+            ] },
+            { type: 'subheading', text: 'Kiểm chứng tự động 7 KPI & Quét 0 rò rỉ PII' },
+            { type: 'code', text: 'python3 scripts/verify_bi_kpis.py\npython3 scripts/scan_pii.py' }
+          ]
+        }
+      ]
+    },
+    {
+      id: '5.8',
+      title: 'Hạ Tầng AWS CDK & Step Functions',
+      slug: '5.8-aws-cdk',
+      description: 'Triển khai AnalyticsStack: Glue Catalog, Athena v3 Workgroup & 2 State Machines',
+      sections: [
+        {
+          title: 'Trạng Thái Hiện Tại',
+          blocks: [{ type: 'paragraph', text: 'Toàn bộ 5 CDK Stack (BaseStack, IngestionStack, ProcessingStack, AnalyticsStack, MonitoringStack) đã hoàn thiện mã nguồn Python, vượt qua bộ kiểm thử template assertion (tests/test_analytics_stack.py) và cdk synth, hiện đang trong quá trình deploy lên môi trường AWS Staging.' }]
+        },
+        {
+          title: '1. Cấu Trúc cdk/stacks/analytics_stack.py (Member 3 Sở Hữu)',
+          blocks: [
+            { type: 'paragraph', text: 'AnalyticsStack khai báo tự động toàn bộ hạ tầng Lakehouse trên AWS:' },
+            { type: 'list', ordered: true, items: [
+              'AWS Glue Data Catalog: Khai báo 2 database ghn_analytics (Silver/Gold Iceberg) và bronze_staging.',
+              `Amazon Athena Engine v3 Workgroup (ghn-analytics): Bật enforce_work_group_configuration = True và publish_cloud_watch_metrics_enabled = True. Giới hạn cứng chi phí quét bytes_scanned_cutoff_per_query = 10 GB chống query lỗi quét toàn bộ dữ liệu. Tự động chuyển đổi câu lệnh SQL từ cú pháp Trino local sang Athena v3 và tiêm cửa sổ Partition Pruning created_date >= current_date - INTERVAL '14' DAY qua hàm _load_athena_sql().`,
+              'Hai AWS Step Functions State Machines tách biệt khung giờ: LakehouseCurationStateMachine chạy mỗi giờ (EventBridge phút :15), điều phối tuần tự BronzeProjector Lambda → MERGE order_events → MERGE orders → Refresh Gold KPIs. LakehouseMaintenanceStateMachine chạy hằng ngày lúc 02:00 AM ICT (19:00 UTC), thực thi DELETE buffer cũ → OPTIMIZE BIN_PACK → VACUUM.'
+            ] }
+          ]
+        },
+        {
+          title: '2. Lệnh Đóng Gói, Kiểm Chứng & Triển Khai AWS CDK',
+          blocks: [{ type: 'code', text: '# Kiểm tra biến môi trường và đóng gói Lambda\npython3 scripts/validate_env.py\npython3 scripts/build_lambdas.py\n\n# Tổng hợp CloudFormation templates từ Python CDK\ncdk synth --app "python cdk/app.py" --quiet\n\n# Chạy unit test kiểm chứng cấu hình AnalyticsStack (Workgroup, Step Functions, EventBridge)\npytest tests/test_analytics_stack.py -v\n\n# Triển khai toàn bộ stack lên AWS (khi deploy chính thức)\ncdk deploy --all --app "python cdk/app.py"' }]
+        },
+        {
+          title: '3. Minh Chứng Triển Khai Trên AWS Management Console',
+          blocks: [
+            { type: 'paragraph', text: 'Dưới đây là các ảnh chụp thực tế tài nguyên đã triển khai thành công trên AWS Region ap-southeast-1:' },
+            { type: 'image', src: `${workshopImages}aws-console-cloudformation.png`, alt: 'AWS CloudFormation 5 Stacks', caption: 'AWS CloudFormation (5 CDK Stacks CREATE_COMPLETE / UPDATE_COMPLETE)' },
+            { type: 'image', src: `${workshopImages}aws-console-stepfunctions-list.png`, alt: 'Danh sách AWS Step Functions State Machines', caption: 'AWS Step Functions LakehouseCurationStateMachine & LakehouseMaintenanceStateMachine' },
+            { type: 'image', src: `${workshopImages}aws-console-stepfunctions.png`, alt: 'AWS Step Functions Curation Execution Succeeded', caption: 'AWS Step Functions Curation Execution Succeeded' },
+            { type: 'image', src: `${workshopImages}aws-console-athena-iceberg.png`, alt: 'Amazon Athena v3 Query Result', caption: 'Amazon Athena v3 & Apache Iceberg orders_masked — chỉ quét 2.12 KB trên 3.901 đơn, đa shop, delivery_attempt 1 & 2, che mờ PII K*** / 098*****55' }
+          ]
+        }
+      ]
+    },
+    {
+      id: '5.9',
+      title: 'Kiểm Thử Tự Động & Chaos Testing',
+      slug: '5.9-testing',
+      description: 'Chạy 69 Unit Tests, validate_lakehouse.py, verify_webhook_replay.py & 6 Chaos Tests',
+      sections: [
+        {
+          title: '1. Kiểm Thử Unit Tests & Lint (Không Cần Mạng / Docker)',
+          blocks: [
+            { type: 'code', text: 'ruff check src cdk tests scripts\npytest -m "not integration and not e2e"\npython3 run_tests.py' },
+            { type: 'paragraph', text: 'Kết quả đạt 69/69 unit test cases PASSED 100%, bao phủ: chuẩn hóa trạng thái, tính delivery_attempt từ mảng log, bảo vệ terminal state, chống out-of-order stale, clock skew, retry loop, projection Bronze → Staging và CDK template assertions.' }
+          ]
+        },
+        {
+          title: '2. Kiểm Thử Lakehouse & Bộ 6 Kịch Bản Chaos Test (TC-01 → TC-06)',
+          blocks: [
+            { type: 'paragraph', text: 'Chạy trên môi trường Docker Harness (Trino 435 + MinIO + Iceberg REST + LocalStack):' },
+            { type: 'code', text: '# Kiểm thử riêng module Lakehouse & CDK AnalyticsStack\npytest tests/test_lakehouse_projection.py tests/test_analytics_stack.py -v\n\n# Nạp bộ dữ liệu mẫu đa trạng thái & kiểm chứng toàn vẹn Staging -> Silver -> Gold\npython3 scripts/demo_lakehouse_dataset.py --date 2026-11-30 --count 12\npython3 scripts/validate_lakehouse.py --order-code <MA_DON> --date 2026-11-30\n\n# Chạy toàn bộ 6 kịch bản Chaos Test & Đối soát MD5 xuyên suốt 3 lớp\npython3 scripts/run_chaos_suite.py\npython3 scripts/reconcile_pipeline.py' },
+            { type: 'table', headers: ['Mã', 'Kịch bản Chaos Test', 'Kết quả kỳ vọng'], rows: [
+              ['TC-01', 'Webhook FIFO sequencing', '3 event liên tiếp của cùng 1 đơn xử lý đúng thứ tự tuyệt đối'],
+              ['TC-02', 'Vòng lặp giao lại lần 2', 'delivering(1) → delivery_fail(1) → delivering(2) → delivered → bảng orders lưu delivered (attempt 2)'],
+              ['TC-03', 'Chống out-of-order stale', 'delivered lúc 11:00 rồi delivering(1) lúc 11:05 → delivered bất biến'],
+              ['TC-04', 'Idempotent event log', 'Chạy lại cùng batch → số dòng order_events không tăng'],
+              ['TC-05', 'Bung mảng log lịch sử', 'Payload có 5 bước trong log → bung đủ 5 dòng vào order_events'],
+              ['TC-06', 'Athena/Trino SQL parity & Compaction', 'MERGE INTO và OPTIMIZE chạy thành công 100% cú pháp trên Trino']
+            ] }
+          ]
+        },
+        {
+          title: '3. Video Demo Thực Tế & Minh Chứng Giám Sát Trên AWS',
+          blocks: [
+            { type: 'paragraph', text: 'Dưới đây là video quay thực tế toàn bộ pipeline trên AWS kèm ảnh chụp trực tiếp từ môi trường ap-southeast-1:' },
+            { type: 'link', label: 'Xem Video Demo Pipeline trên AWS (Google Drive)', url: 'https://drive.google.com/file/d/1dhVB-bGcnkiNKpHfWtj2x_kJcyd5wAnU/view?usp=sharing' },
+            { type: 'image', src: `${workshopImages}aws-console-dynamodb.png`, alt: 'Amazon DynamoDB Orders Table', caption: 'Tầng Phục Vụ Thực Thời (DynamoDB Orders <15ms — pk=ORDER#LYPB9X khớp 100% với bảng Athena Silver)' },
+            { type: 'image', src: `${workshopImages}aws-console-ingestion.png`, alt: 'Amazon SQS FIFO & DLQ', caption: 'Hàng Đợi Đệm & Cách Ly Lỗi (Amazon SQS FIFO & DLQ — 0 tin nhắn lỗi trong DLQ)' },
+            { type: 'image', src: `${workshopImages}aws-console-cloudwatch-alarms.png`, alt: 'Amazon CloudWatch Alarms & SNS', caption: 'Giám Sát & Cảnh Báo (12/12 CloudWatch Alarms OK + Dashboard GHN-Pipeline-Ops)' },
+            { type: 'image', src: `${workshopImages}aws-console-cloudwatch-dashboard.png`, alt: 'Amazon CloudWatch Dashboard GHN-Pipeline-Ops', caption: 'CloudWatch Dashboard: 6.68K webhook invocations, 6.66K processor runs, 0 errors' },
+            { type: 'image', src: `${workshopImages}aws-console-quicksight.png`, alt: 'Amazon QuickSight KPI Dashboard', caption: 'Trực Quan Hóa BI: 3.901 đơn, FADR 62.94%, Tỷ lệ hoàn 12.98%, Lead Time 28.37h, SLA 75.52%, 0 PII' }
+          ]
+        }
+      ]
+    },
+    {
+      id: '5.10',
+      title: 'Ước Tính Chi Phí',
+      slug: '5.10-cost',
+      description: 'Bảng chi phí chi tiết từng dịch vụ & tối ưu chi phí Lakehouse dưới $2/tháng',
+      sections: [
+        {
+          title: '1. Bảng Chi Phí Dự Kiến Hàng Tháng (Tải 30.000 Đơn/Ngày)',
+          blocks: [{ type: 'table', headers: ['Dịch vụ AWS', 'Quy cách & Tải dự kiến', 'Chi phí / tháng (USD)'], rows: [
+            ['API Gateway + Lambda', 'Webhook Receiver (~100k req/tháng) + Processor + Reconciler', '~$1.20'],
+            ['SQS FIFO + DLQ', 'Hàng đợi đảm bảo thứ tự theo order_code', '~$0.40'],
+            ['Amazon S3', '10 GB Raw (chuyển Glacier sau 30 ngày) + 20 GB Silver/Gold Iceberg', '~$1.20'],
+            ['Amazon DynamoDB', 'On-demand (~1 triệu write + 2 triệu read/tháng)', '~$2.50'],
+            ['Amazon Athena v3 Serverless (Lakehouse)', 'MERGE INTO 24 lần/ngày (~50 MB scan/lần) + truy vấn BI', '~$1.50'],
+            ['Amazon QuickSight', '1 Author + Reader sessions', '~$29.00'],
+            ['KMS, CloudWatch, Secrets Manager', 'Key rotation, log retention 14 ngày, AWS Budgets alert', '~$4.50'],
+            ['Tổng cộng', 'Toàn bộ nền tảng End-to-End có Dashboard BI', '~$40.30 / tháng']
+          ] }]
+        },
+        {
+          title: '2. Năm Kỹ Thuật Tối Ưu Chi Phí Đã Áp Dụng',
+          blocks: [{ type: 'list', ordered: true, items: [
+            'Athena v3 Serverless thay Glue PySpark (ADR 005): Giảm chi phí compute tầng Lakehouse từ $30–$60/tháng xuống ~$1.50/tháng (tiết kiệm > 90%).',
+            'Rolling Partition Pruning (14 ngày) & Workgroup Cutoff (10 GB): Đảm bảo mỗi lần MERGE INTO chỉ quét dữ liệu trong cửa sổ 14 ngày (~50 MB) và chặn truy vấn quét nhầm toàn bộ bảng.',
+            'Không dùng NAT Gateway hay Firehose: Thiết kế Serverless hoàn toàn, triển khai không tốn phí cố định theo giờ của NAT Gateway (~$32/tháng).',
+            'S3 Lifecycle Policy: Chuyển S3 Raw sang Glacier sau 30 ngày và tự động xóa sau 365 ngày; cắt buffer bronze_staging sau 7 ngày.',
+            'AWS Budgets Alert ở ngưỡng 80%: Bảo vệ hoàn toàn hạn mức $200 credit cho 3 tháng thực tập.'
+          ] }]
+        },
+        {
+          title: '3. Minh Chứng Chi Phí Thực Tế Trên AWS Staging & AWS Credits',
+          blocks: [
+            { type: 'paragraph', text: 'Trong suốt quá trình triển khai, kiểm thử và demo trên AWS Staging (6.68K webhook invocations, 3.901 đơn hàng của 8 shop, Athena v3 Iceberg và QuickSight — dự toán chuẩn tải production 30.000 đơn/ngày khoảng ~$40.30/tháng theo AWS Pricing Calculator cho Region ap-southeast-1), toàn bộ hệ thống chạy gọn trong gói $200.00 AWS Credits:' },
+            { type: 'list', items: ['Tổng hạn mức Credit: $200.00', 'Chi phí ước tính thực tế toàn đợt triển khai & Demo: $1.24 (còn lại $198.76)', 'Tổng tiền thực trả trên Cost Explorer (19 dịch vụ AWS): $0.00'] },
+            { type: 'link', label: 'AWS Pricing Calculator', url: 'https://calculator.aws/' },
+            { type: 'image', src: `${workshopImages}aws-console-cleanup-credits.jpg`, alt: 'AWS Credits Summary', caption: 'AWS Credits Summary ($1.24 ước tính / còn $198.76) — chỉ tiêu tốn $1.24 ước tính trên tổng $200.00 credit khả dụng.' },
+            { type: 'image', src: `${workshopImages}aws-console-cleanup-billing.png`, alt: 'AWS Cost Explorer', caption: 'AWS Cost Explorer (2026-12-01 – 2026-12-18) xác nhận chi phí thực trả $0.00 trên 19 dịch vụ.' }
+          ]
+        }
+      ]
+    },
+    {
+      id: '5.11',
+      title: 'Dọn Dẹp Tài Nguyên',
+      slug: '5.11-cleanup',
+      description: 'Tắt môi trường Docker local và thu hồi tài nguyên AWS CDK',
+      sections: [
+        {
+          title: 'Hướng Dẫn Dọn Dẹp Tài Nguyên (Clean-up)',
+          blocks: [
+            { type: 'paragraph', text: 'Sau khi hoàn thành kiểm thử hoặc kết thúc phiên demo, thực hiện đầy đủ các bước dưới đây để thu hồi triệt để toàn bộ tài nguyên trên AWS và Local Docker, tránh phát sinh chi phí ngoài ý muốn.' },
+            { type: 'note', text: 'Lưu ý quan trọng: Các tài nguyên lưu trữ dữ liệu cốt lõi trong CDK (S3 Buckets, DynamoDB Tables, KMS CMKs, SQS DLQs và Secrets Manager) được cấu hình RemovalPolicy.RETAIN để bảo vệ dữ liệu production. Do đó, chạy cdk destroy --all chỉ xóa phần tính toán — bắt buộc thực hiện thêm Bước 2 để dọn sạch các tài nguyên giữ lại.' }
+          ]
+        },
+        {
+          title: 'Phần A — Dọn Dẹp Tài Nguyên Trên AWS',
+          blocks: [
+            { type: 'subheading', text: 'Bước 1: Hủy Toàn Bộ 5 AWS CDK Stacks' },
+            { type: 'code', text: 'export AWS_DEFAULT_REGION="ap-southeast-1"\nexport PROJECT="ghn-analytics"\nexport ENV_NAME="dev"\n\ncd cdk\ncdk destroy --all --force -c alert_email="<your-email>"\ncd ..\n\n# Nếu dùng PowerShell trên Windows, thay cdk bằng cdk.cmd' },
+            { type: 'image', src: `${workshopImages}aws-console-cleanup-cfn.png`, alt: 'AWS CloudFormation 5 Stacks Đã Xóa', caption: 'Xác nhận toàn bộ 5 CDK stacks (base, ingestion, processing, analytics, monitoring) đã được dọn sạch tại ap-southeast-1.' },
+            { type: 'subheading', text: 'Bước 2: Xóa Các Tài Nguyên Có RemovalPolicy.RETAIN' },
+            { type: 'subheading', text: '2.1. Làm rỗng và xóa S3 Buckets (raw, curated, athena-results)' },
+            { type: 'code', text: `aws s3 ls | grep "\${PROJECT}-\${ENV_NAME}"
+
+# Với mỗi bucket trả về:
+aws s3 rm s3://<BUCKET_NAME> --recursive
+
+# Nếu bucket có bật Versioning, xóa sạch Object Versions và Delete Markers:
+aws s3api delete-objects \\
+  --bucket <BUCKET_NAME> \\
+  --delete "$(aws s3api list-object-versions --bucket <BUCKET_NAME> \\
+  --query '{Objects: Versions[].{Key:Key,VersionId:VersionId}}' --output json)" 2>/dev/null || true
+
+aws s3api delete-objects \\
+  --bucket <BUCKET_NAME> \\
+  --delete "$(aws s3api list-object-versions --bucket <BUCKET_NAME> \\
+  --query '{Objects: DeleteMarkers[].{Key:Key,VersionId:VersionId}}' --output json)" 2>/dev/null || true
+
+aws s3 rb s3://<BUCKET_NAME> --force` },
+            { type: 'subheading', text: '2.2. Xóa các bảng DynamoDB (orders, watchlist, recon-state)' },
+            { type: 'code', text: `aws dynamodb list-tables --query "TableNames[?contains(@, '\${PROJECT}-\${ENV_NAME}')]" --output text
+aws dynamodb delete-table --table-name <TABLE_NAME>` },
+            { type: 'subheading', text: '2.3. Xóa các SQS Dead-Letter Queues (ingest-dlq, webhook-dlq, processing-dlq)' },
+            { type: 'code', text: `aws sqs list-queues --queue-name-prefix "\${PROJECT}-\${ENV_NAME}" --output text
+aws sqs delete-queue --queue-url <QUEUE_URL>` },
+            { type: 'subheading', text: '2.4. Xóa Secrets trong AWS Secrets Manager ($0.40/secret/tháng)' },
+            { type: 'code', text: `aws secretsmanager list-secrets \\
+  --query "SecretList[?contains(Name, '\${PROJECT}-\${ENV_NAME}')].Name" --output text
+aws secretsmanager delete-secret --secret-id <SECRET_NAME> --force-delete-without-recovery` },
+            { type: 'subheading', text: '2.5. Lên lịch xóa khóa AWS KMS CMK ($1.00/key/tháng)' },
+            { type: 'code', text: `aws kms list-aliases --query "Aliases[?contains(AliasName, '\${PROJECT}')].[AliasName,TargetKeyId]" --output table
+aws kms schedule-key-deletion --key-id <KEY_ID> --pending-window-in-days 7` },
+            { type: 'subheading', text: '2.6. Xóa AWS Glue Database & CloudWatch Log Groups' },
+            { type: 'code', text: `aws glue delete-database --name ghn_analytics 2>/dev/null || true
+
+for lg in $(aws logs describe-log-groups \\
+  --log-group-name-prefix "/aws/lambda/\${PROJECT}-\${ENV_NAME}" \\
+  --query "logGroups[].logGroupName" --output text); do
+  aws logs delete-log-group --log-group-name "$lg"
+done` },
+            { type: 'subheading', text: 'Bước 3: Hủy Amazon QuickSight (Nếu Đã Kích Hoạt Cho Demo)' },
+            { type: 'list', ordered: true, items: [
+              'Amazon QuickSight (~$24/Author/tháng) không nằm trong CDK stack.',
+              'Mở Amazon QuickSight Console → biểu tượng tài khoản góc trên bên phải → Manage QuickSight.',
+              'Vào Account settings → Manage → tắt Account termination protection và chọn Delete account (hoặc hủy gói Author).'
+            ] },
+            { type: 'subheading', text: 'Bước 4: Kiểm Tra Lại Trên AWS Billing & Cost Explorer' },
+            { type: 'paragraph', text: 'Sau 24 giờ, mở AWS Billing & Cost Management → Cost Explorer để xác nhận không còn chi phí phát sinh.' },
+            { type: 'image', src: `${workshopImages}aws-console-cleanup-billing.png`, alt: 'AWS Cost Explorer Sau Khi Dọn Dẹp', caption: 'AWS Cost Explorer xác nhận chi phí thực trả $0.00 trên toàn bộ 19 dịch vụ sau khi dọn dẹp.' },
+            { type: 'image', src: `${workshopImages}aws-console-cleanup-credits.jpg`, alt: 'AWS Credits Summary sau khi dọn dẹp', caption: 'AWS Credits Console xác nhận tổng chi phí ước tính toàn đợt triển khai chỉ hết $1.24 trên hạn mức $200.00 credit (còn $198.76, thực trả $0.00).' }
+          ]
+        },
+        {
+          title: 'Phần B — Dọn Dẹp Môi Trường Local Docker',
+          blocks: [{ type: 'code', text: '# Dừng và xóa toàn bộ 4 container (LocalStack, MinIO, Iceberg REST, Trino) kèm volume dữ liệu tạm\ndocker compose down -v\n\n# Xóa thư mục build tạm và cache kiểm thử\nrm -rf build/ cdk.out/ cdk/cdk.out/ .pytest_cache/ coverage.xml' }]
+        }
+      ]
+    }
+  ]
+};
