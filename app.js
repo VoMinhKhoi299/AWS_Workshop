@@ -82,14 +82,27 @@ function detailTemplate(id){
   return `<button class="detail-back" id="back-to-log">${translate('daily.backToLog')}</button><div class="detail-head"><div><div class="eyebrow">${translate('daily.day')} ${d.id}, ${translate('daily.week')} ${d.week}, ${esc(d.track)}</div><h1>${esc(d.title)}</h1><span class="status ${d.status}">${statusLabel(d.status)}</span></div><div class="detail-nav">${prev?`<button class="btn" data-day="${prev.id}">${translate('daily.previous')}</button>`:''}${next?`<button class="btn" data-day="${next.id}">${translate('daily.next')}</button>`:''}</div></div><div class="detail-grid"><div class="detail-content">${section(translate('daily.knowledge'),d.knowledge)}${section(translate('daily.practice'),d.practice)}${section(translate('daily.takeaways'),d.takeaways)}${section(translate('daily.cleanup'),d.cleanup)}</div><aside class="detail-aside"><h3>${translate('daily.awsServices')}</h3><div class="tag-list">${d.services.map(s=>`<span class="tag">${esc(s)}</span>`).join('')}</div><h3 style="margin-top:28px">${translate('daily.labLinks')}</h3><div class="link-stack">${d.labs.map(l=>`<a class="external-link" href="${safeUrl(l.url)}" target="_blank" rel="noopener">${esc(l.title)} ↗</a>`).join('')}</div></aside></div>`;
 }
 function eventTemplate(eventId=1){
+  let template;
   if(getLanguage()==='en'){
-    if(eventId===2) return eventTwoTemplateEn();
-    if(eventId===3) return eventThreeTemplateEn();
-    return eventOneTemplateEn();
-  }
-  if(eventId===2) return eventTwoTemplate();
-  if(eventId===3) return eventThreeTemplate();
-  return eventOneTemplate();
+    if(eventId===2) template=eventTwoTemplateEn();
+    else if(eventId===3) template=eventThreeTemplateEn();
+    else template=eventOneTemplateEn();
+  }else if(eventId===2) template=eventTwoTemplate();
+  else if(eventId===3) template=eventThreeTemplate();
+  else template=eventOneTemplate();
+  return template.replace('</article>', `${eventEvidenceSection(eventId)}</article>`);
+}
+function eventEvidenceSection(eventId){
+  const events={
+    1:{image:'event-1.jpg',name:'AWS Cloud and AI Day Hanoi 2026'},
+    2:{image:'event-2.jpg',name:'Internal Knowledge Sharing – AWS CloudOps'},
+    3:{image:'event-3.jpg',name:'AI Agents – From Assistance to Autonomy'}
+  };
+  const event=events[eventId]||events[1];
+  const english=getLanguage()==='en';
+  const heading=english?'Attendance evidence':'Minh chứng tham dự';
+  const caption=english?`Attendance photo for ${event.name}.`:`Ảnh minh chứng tham dự ${event.name}.`;
+  return `<section class="event-section event-evidence"><h2>${heading}</h2><figure><img src="./assets/images/events/${event.image}" alt="${caption}" loading="lazy"><figcaption>${caption}</figcaption></figure></section>`;
 }
 function eventOneTemplate(){
   const learningSection = `<section class="event-section">
