@@ -3,95 +3,148 @@ import { proposal as vi } from './proposal.js';
 export const proposalEn = {
   ...vi,
   title: 'GHN Logistics Analytics Platform',
-  vietnameseTitle: 'GHN Logistics Data Platform',
-  teamMember: { name: 'Võ Minh Khôi', role: 'Member 4: Security & Compliance' },
-  proposedBy: vi.proposedBy,
+  vietnameseTitle: 'End-to-end logistics data platform for GHN',
   metadata: [
-    { label: 'System role', value: 'An enterprise and partner-integrated data platform for Giao Hang Nhanh (GHN) logistics operations', url: undefined },
-    { label: 'Project source', value: 'GitHub Repository: GHN Logistics Analytics Platform', url: 'https://github.com/nguyendinhtanloc-Org/aws-workshop/' },
-    { label: 'Status', value: 'Architecture finalized; local Docker testing completed (Trino + MinIO + Iceberg REST + LocalStack); AWS CDK deployment is in progress on AWS Staging' }
+    { label: 'Scope', value: 'An end-to-end logistics data platform integrated with Giao Hang Nhanh (GHN)' },
+    { label: 'Architecture', value: 'Webhook-first, event-driven, dual-path serving and analytical lakehouse' },
+    { label: 'Project repository', value: 'GHN Logistics Analytics Platform', url: 'https://github.com/nguyendinhtanloc-Org/aws-workshop/' }
   ],
   summary: {
-    description: 'The system ingests, processes, and analyzes GHN order data on AWS through two separate serving paths:',
-    headers: ['Criterion', 'Operational Serving Path', 'Analytics Lakehouse Path'],
+    description: 'GHN Logistics Analytics Platform collects shipment data, processes it near real time, preserves status history and provides data for operational reporting. The same source supports two audiences: customer support and operations teams looking up the current status of an order, and BI/management teams tracking delivery quality, returns, lead time and regional performance.',
+    headers: ['Need', 'Operational serving', 'Analytical reporting'],
     rows: [
-      ['Primary source', 'Webhook (GHN pushes events)', 'Webhook plus daily reconciliation at 03:00'],
-      ['Serving storage', 'Amazon DynamoDB (single-order lookup)', 'Apache Iceberg on S3 (Bronze → Staging → Silver → Gold)'],
-      ['Processing engine', 'AWS Lambda', 'Amazon Athena Engine v3 Serverless (MERGE INTO)'],
-      ['Data freshness', '< 5 seconds', '<= 60 minutes'],
-      ['Users', 'Customer support, Operations', 'BI / Analytics (Amazon QuickSight)']
+      ['Purpose', 'Fast lookup of an order’s current status', 'Track FADR, Return Rate, Lead Time, COD and Shipping Fee'],
+      ['Data flow', 'Webhook → SQS FIFO → Lambda → DynamoDB', 'S3 / Iceberg → Athena → QuickSight'],
+      ['Reliability', 'Conditional writes, state machine and DLQ', 'Raw backup, reconciliation, Iceberg history and replay']
     ],
     decisions: [
-      'Webhook-first, polling only for reconciliation: Polling every 5 minutes across 60,000–90,000 open orders would generate 17–26 million API calls per day (about 200–300 calls per second) and would likely trigger GHN rate limits (429). The system therefore receives webhooks as the primary path and reconciles missed events once per day at 03:00.',
-      'Apache Iceberg + Athena v3 Serverless instead of AWS Glue PySpark (ADR 005): Orders change status 5–7 times during their lifecycle, so row-level upserts are required. Athena v3 MERGE INTO provides the solution serverlessly for less than $2 per month, compared with Glue Spark clusters running hourly at $30–$60 per month.',
-      'Never overwrite a terminal state (Two-Level State Machine): A delivered order or another terminal state is not overwritten by a late stale event, while a valid redelivery attempt (delivery_attempt = 2) remains allowed.'
+      'Webhook-first instead of continuous polling: GHN sends callbacks when an order is created or changes status. Scheduled reconciliation is a fallback for missed webhooks or connection interruptions.',
+      'Separate serving paths: DynamoDB optimizes operational point lookups, while S3/Iceberg/Athena stores history and aggregates data for BI.',
+      'Protect data throughout the platform: Raw backups, least privilege, masked views, PII-free Gold KPIs and redaction fences support audit and privacy requirements.'
     ],
-    cost: 'Estimated platform cost: about $40 per month, within the $200 credit budget for three months.'
+    cost: 'Estimated platform cost: about $40 per month.'
   },
   context: {
-    description: 'Three characteristics of GHN order data determine the architecture:',
+    description: 'Logistics operations and data characteristics shape the platform architecture:',
     points: [
-      'Scale: about 30,000 orders per day and 60,000–90,000 open orders at any time.',
-      'Mutable status: Each order moves through 5–7 statuses, so this is not purely append-only data.',
-      'No list-orders API: Detail data can be fetched only when the order_code is known, so open orders (the Watchlist) must be managed as pipeline state in DynamoDB.'
+      'GHN does not provide a list-orders flow suitable for continuous polling. A DynamoDB Watchlist tracks open orders and removes them from reconciliation after a terminal state.',
+      'Events can be duplicated or arrive out of order. A two-level state machine applies is_terminal > delivery_attempt > phase_rank > updated_at, protecting terminal states while allowing a valid redelivery.',
+      'Sending events directly to a queue without first saving the original payload reduces recovery options. The Webhook Receiver writes to S3 Raw before continuing so payloads can be audited, replayed or backfilled.',
+      'Shipment payloads contain recipient names, phone numbers and addresses. Raw data must be protected; BI uses masked views and Gold KPIs contain no PII.',
+      'Raw retention must be managed: Standard for 30 days, then Glacier, and expiry after 365 days. Objects must be restored before replay or backfill.'
     ]
   },
   goals: [
-    'Capture 100% of status events for every order, even when a webhook is lost.',
-    'Retrieve one order status from DynamoDB in less than 15 ms.',
-    'Refresh operational KPI reports (FADR, Return Rate, OTDR, Lead Time) within 60 minutes.',
-    'Comply with Personal Data Protection Law 91/2025/QH15: the BI tier must not see raw PII, using the orders_masked view and REDACTED workflow.'
+    'Receive GHN shipment events through webhooks.',
+    'Reduce data loss through Raw backups, a DLQ and reconciliation.',
+    'Process events according to each order’s logical state progression.',
+    'Provide fast point lookups through DynamoDB.',
+    'Preserve status history and current state in Iceberg.',
+    'Create Gold KPIs for QuickSight and business analysis.',
+    'Provide masked views so BI users cannot see raw PII.',
+    'Encrypt stored data, control access and support approved PII redaction.',
+    'Enable local testing before deployment to AWS staging.'
+  ],
+  inScope: [
+    'GHN Webhook Receiver, API Gateway, Daily Reconciliation Lambda, SQS FIFO, DLQ and replay.',
+    'Processor Lambda, state machine, and DynamoDB Orders/Watchlist/Reconciliation State.',
+    'S3 Raw/Bronze, Iceberg Silver/Gold, Athena v3, local Trino and Step Functions.',
+    'QuickSight data sources and KPI queries, KMS, S3 lifecycle, IAM boundaries, masking, redaction, monitoring, alarms, budget guardrails and runbooks.'
   ],
   outOfScope: [
-    'Product catalogs, inventory, and cash reconciliation are not managed.',
-    'The platform does not replace an enterprise internal OMS.'
+    'Product catalog, inventory and OMS management.',
+    'Full payment processing and financial reconciliation.',
+    'Management of GHN internal systems or formal third-party SLA commitments.',
+    'Production deployment without the required account, approvals and operating procedures.'
   ],
   architecture: {
-    headers: ['Layer', 'Storage', 'Source of truth', 'Retention'],
+    headers: ['Layer', 'Technology', 'Role', 'Retention / protection'],
     rows: [
-      ['Raw', 'S3 raw/', 'Immutable backup of every original webhook/API payload', '30 days in Standard, then Glacier; expiry after 365 days'],
-      ['Bronze & Staging', 'S3 bronze_staging/ (JSON + Iceberg)', 'Normalized input data and quarantine_records table', 'Rolling 7–30 day buffer'],
-      ['Silver', 'Iceberg ghn_analytics.orders & order_events', 'Current order state plus immutable status history', 'Unlimited'],
-      ['Gold', 'Iceberg ghn_analytics.delivery_kpis, shop_daily_kpis, route_kpis', 'Aggregated operational KPIs with no PII columns', 'Unlimited'],
-      ['Serving', 'DynamoDB (orders, watchlist, state)', 'Sub-15 ms single-order lookup and distributed locking', 'Unlimited'],
-      ['Errors (DLQ)', 'SQS DLQ', 'Malformed records retained for replay through replay_dlq.py', '14 days']
+      ['Raw', 'S3', 'Original webhook, master-data and reconciliation payloads', 'KMS CMK, private bucket, 30 days Standard → Glacier, expiry after 365 days'],
+      ['Bronze', 'S3 / Iceberg', 'Event metadata, raw URI and staging data; pipeline access only', 'Not queried directly by BI'],
+      ['Silver order_events', 'Iceberg', 'Append-only shipment status history', 'Source for history and KPIs'],
+      ['Silver orders', 'Iceberg', 'Current state of each order', 'Detailed data; BI accesses through a view'],
+      ['Gold delivery_kpis', 'Iceberg', 'Aggregated daily/route KPIs without PII', 'Suitable for BI'],
+      ['Serving', 'DynamoDB', 'Point lookup and operational state', 'Restricted access'],
+      ['Failed', 'SQS DLQ', 'Records awaiting investigation and replay', '14-day retention']
     ]
   },
   figures: [
-    { ...vi.figures[0], alt: 'GHN Logistics Analytics Platform overall AWS architecture diagram in ap-southeast-1', caption: 'Figure 1: Serverless Dual-Path Architecture - GHN Logistics Analytics Platform on AWS (ap-southeast-1)', downloadLabel: 'Download draw.io diagram (.xml)' },
-    { ...vi.figures[1], alt: 'Module 03 - Apache Iceberg Medallion Lakehouse architecture', caption: 'Figure 2: Module 03 - Medallion Data Lakehouse architecture on Apache Iceberg (Member 3)' }
+    {
+      src: './assets/images/proposal/aws-architecture.png',
+      alt: 'Overall GHN Logistics Analytics Platform architecture on AWS ap-southeast-1',
+      caption: 'Overall serverless dual-path data lakehouse architecture on AWS (ap-southeast-1)',
+      downloadUrl: 'https://nguyendinhtanloc-org.github.io/ndtloc_fcaj/files/aws-architecture.drawio.xml',
+      downloadLabel: 'Download draw.io diagram (.xml)'
+    }
   ],
-  stateMachine: {
-    precedence: vi.stateMachine.precedence,
-    points: [
-      'Terminal states are immutable: seven terminal states (delivered, returned, cancelled, lost, damage, scrap, exception) cannot be overwritten by stale events.',
-      'Delivery attempt count: calculated from the historical log array (1 plus the number of earlier delivery_fail events). A later redelivery (attempt = 2) validly supersedes the failed attempt (attempt = 1).',
-      'Lakehouse maintenance is scheduled separately to avoid Iceberg OCC conflicts: Step Functions runs MERGE every hour, while OPTIMIZE REWRITE DATA USING BIN_PACK and VACUUM run separately at 02:00 ICT each day.'
-    ]
-  },
-  security: [
-    'Encryption at rest: S3 Raw/Curated uses an AWS KMS customer-managed key with rotation; DynamoDB and SQS use AWS-managed KMS keys.',
-    'BI masking: The ghn_analytics.orders_masked view masks to_phone (090*****89) and to_name (N***).',
-    'Right to be forgotten: scripts/redact_order.py updates PII to REDACTED consistently across DynamoDB and Iceberg silver.orders.'
-  ],
-  tests: [
-    '69/69 unit tests pass 100% offline (python3 run_tests.py).',
-    'Six chaos scenarios (TC-01 to TC-06) run in the Docker harness (Trino 435 + MinIO + Iceberg REST + LocalStack) and verify FIFO sequencing, redelivery, stale-event protection, idempotency, log expansion, and Athena/Trino SQL parity.'
+  components: [
+    { title: 'API Gateway and Webhook Receiver', details: ['Authenticate callbacks with HMAC or a shared token; parse, normalize and enrich data as needed.', 'Write original payloads to S3 Raw, add eligible orders to the Watchlist and publish normalized events to SQS FIFO.', 'The receiver does not calculate KPIs or directly update Silver/Gold tables.'] },
+    { title: 'SQS FIFO and Reconciliation', details: ['Use order_code as MessageGroupId to sequence events for each order while processing different orders in parallel.', 'The reconciler reads non-terminal orders from the Watchlist, fetches snapshots on schedule and uses a fencing lease to prevent concurrent processing.', 'business_hash skips unchanged payloads; reconciliation recovers missed webhooks.'] },
+    { title: 'Processor and DynamoDB', details: ['The processor validates payloads, normalizes statuses/timestamps, calculates delivery_attempt and phase_rank, applies the state machine and writes to DynamoDB.', 'DynamoDB supports point lookups using pk = ORDER#<order_code> and sk = <created_date>; the Watchlist and reconciliation state use separate access patterns.', 'Failed records go to the DLQ; Bronze metadata stores the raw URI and hash for traceability.'] },
+    { title: 'Lakehouse, Athena and QuickSight', details: ['Data flow: Bronze events → bronze_staging.normalized_orders → MERGE order_events + MERGE orders → Gold delivery_kpis.', 'Athena v3 runs on AWS; Trino is the local harness for validating SQL and Iceberg before deployment.', 'QuickSight reads delivery_kpis and orders_masked; it does not directly access orders, Raw or Bronze.'] }
   ],
   costs: {
-    headers: ['AWS service', 'Specification and expected load', 'Monthly cost (USD)'],
+    headers: ['Service', 'Role', 'Estimated monthly cost'],
     rows: [
-      ['API Gateway + Lambda', 'Webhook receiver (about 100k requests/month) + processor + reconciler', 'about $1.20'],
-      ['SQS FIFO + DLQ', 'Ordered queue by order_code', 'about $0.40'],
-      ['Amazon S3', '10 GB Raw (Glacier) + 20 GB Silver/Gold Iceberg', 'about $1.20'],
-      ['Amazon DynamoDB', 'On-demand (about 1M writes + 2M reads/month)', 'about $2.50'],
-      ['Amazon Athena v3 Serverless', '24 MERGE operations/day (about 50 MB scanned each) + BI queries', 'about $1.50'],
-      ['Amazon QuickSight', '1 Author + Reader sessions', 'about $29.00'],
-      ['KMS, CloudWatch, Secrets Manager', 'Key rotation, 14-day log retention, budget alerts', 'about $4.50'],
-      ['Total', 'Full end-to-end platform', 'about $40.30/month']
+      ['API Gateway + Lambda', 'Receiver, Processor, Reconciliation', '~$1.20'],
+      ['SQS FIFO + DLQ', 'Buffering, ordering and retries', '~$0.40'],
+      ['S3', 'Raw/curated data and Iceberg metadata', '~$1.20'],
+      ['DynamoDB', 'Serving lookup and Watchlist', '~$2.50'],
+      ['Athena v3', 'MERGE, KPIs and BI queries', '~$1.50'],
+      ['QuickSight', 'BI dashboards', '~$29.00'],
+      ['KMS, CloudWatch, Secrets Manager', 'Security, logs and alerts', '~$4.50'],
+      ['Estimated total', 'Full platform', '~$40/month']
     ]
   },
-  references: vi.references
+  costPrinciples: [
+    'Avoid a NAT Gateway unless the workload requires private egress.',
+    'Use Parquet, partition pruning and bytes-scanned limits.',
+    'Transition Raw data to Glacier after 30 days and use DynamoDB On-Demand for variable loads.',
+    'Enable budget alerts and review the CDK diff before deployment.'
+  ],
+  timeline: {
+    headers: ['Phase', 'Work', 'Outcome'],
+    rows: [
+      ['Week 1', 'Local harness, Docker, LocalStack, MinIO and Trino', 'Local development environment'],
+      ['Week 2', 'Webhook Receiver, SQS FIFO, Processor and state machine', 'Operational fast path'],
+      ['Week 3', 'Bronze/Silver/Gold and Iceberg MERGE', 'Analytical lakehouse'],
+      ['Week 4', 'Athena, Step Functions, maintenance and BI', 'Orchestration and dashboard path'],
+      ['Week 5', 'Chaos tests, reconciliation tests and security review', 'Evidence and acceptance report']
+    ]
+  },
+  teamDomains: [
+    ['Ingestion & Integration', 'Webhooks, reconciliation, local harness and infrastructure integration.'],
+    ['Operational Serving', 'Processor, DynamoDB, state machine and DLQ routing.'],
+    ['Lakehouse & Analytics', 'Iceberg, Athena SQL, Gold KPIs, orchestration and BI data paths.'],
+    ['Security & Compliance', 'KMS, lifecycle, IAM boundaries, masking, redaction and compliance evidence.'],
+    ['Quality & BI', 'Chaos testing, reconciliation validation, KPI verification and dashboard kit.']
+  ],
+  milestones: [
+    'Finalize the data contract and state machine.',
+    'Set up the local environment and connect webhook → SQS FIFO → Processor.',
+    'Create Bronze staging and Iceberg tables, then run Silver/Gold curation.',
+    'Create masked views and BI queries; add KMS, lifecycle, IAM and redaction controls.',
+    'Run local integration and chaos tests, review PRs and prepare AWS staging.'
+  ],
+  risks: {
+    headers: ['Risk', 'Impact', 'Mitigation'],
+    rows: [
+      ['Lost webhook', 'Missing event', 'Raw backup, reconciliation, Watchlist and replay.'],
+      ['Out-of-order event', 'Incorrect current state', 'FIFO, state machine and terminal immunity.'],
+      ['New GHN status', 'Unmapped status', 'Assign unknown_state, monitor it and keep the pipeline running.'],
+      ['PII exposure to BI or restored after redaction', 'Privacy or deletion requirement breach', 'Masked views, PII-free Gold, IAM boundaries, PII scans and the is_redacted fence.'],
+      ['Large Athena scans or urgent Glacier reads', 'Higher cost or slower replay', 'Partition pruning, bytes-scanned cutoff and restore objects through the runbook.'],
+      ['Iceberg commit conflict', 'Curation failure', 'Separate MERGE and maintenance schedules with Step Functions.'],
+      ['Cross-module regression or outdated docs', 'Impact to modules or deployment', 'PR reviews, contract tests, full suite, ADR, synth and runbook synchronization.']
+    ]
+  },
+  references: [
+    { label: 'GitHub Repository: GHN Logistics Analytics Platform', url: 'https://github.com/nguyendinhtanloc-Org/aws-workshop/' },
+    { label: 'Apache Iceberg Documentation', url: 'https://iceberg.apache.org/docs/latest/' },
+    { label: 'Amazon Athena Iceberg Tables Guide', url: 'https://docs.aws.amazon.com/athena/latest/ug/querying-iceberg.html' },
+    { label: 'AWS CDK Python Reference', url: 'https://docs.aws.amazon.com/cdk/api/v2/python/' }
+  ]
 };
 
 export function proposalForLanguage(language) {

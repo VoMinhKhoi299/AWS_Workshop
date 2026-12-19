@@ -3,7 +3,9 @@ import { workshop as vi } from './workshop.js';
 const exact = new Map([
   ['Workshop: GHN Logistics Analytics Platform – Data Lakehouse & Apache Iceberg', 'Workshop: GHN Logistics Analytics Platform – Data Lakehouse & Apache Iceberg'],
   ['Mã nguồn Workshop', 'Workshop source'],
-  ['Vai trò trực tiếp thực hiện', 'Direct responsibility'],
+  ['Dự án', 'Project'],
+  ['Kiến trúc', 'Architecture'],
+  ['Mã nguồn', 'Source repository'],
   ['Trạng thái triển khai', 'Implementation status'],
   ['Tổng Quan Kiến Trúc & ADR 005', 'Architecture Overview & ADR 005'],
   ['Chuẩn Bị Môi Trường Local Docker', 'Local Docker Environment Setup'],
@@ -185,7 +187,81 @@ function translateValue(value) {
 export const workshopEn = {
   ...translateValue(JSON.parse(JSON.stringify(vi))),
   title: 'Workshop: GHN Logistics Analytics Platform – Data Lakehouse & Apache Iceberg',
-  sourceUrl: vi.sourceUrl
+  sourceUrl: vi.sourceUrl,
+  metadata: [
+    { label: 'Project', value: 'GHN Logistics Analytics Platform' },
+    { label: 'Architecture', value: 'Webhook-first, event-driven, Apache Iceberg, Athena v3, DynamoDB and QuickSight' },
+    { label: 'Source repository', value: 'aws-workshop', url: 'https://github.com/nguyendinhtanloc-Org/aws-workshop/' }
+  ],
+  overview: 'This Workshop explains how to build and validate the complete logistics data platform, from ingestion and operational serving to the analytical lakehouse, BI, security and resilience. The goal is to understand how the system handles failures, duplicates, out-of-order events, personal data, access boundaries and cost constraints.',
+  flow: ['GHN Webhook', 'API Gateway / Webhook Receiver', 'S3 Raw + SQS FIFO', 'Processor Lambda', 'DynamoDB + Bronze', 'Iceberg Silver', 'Gold KPI / Masked View', 'QuickSight'],
+  goals: [
+    'Explain the end-to-end data flow and the difference between operational and analytical serving.',
+    'Combine S3, SQS, Lambda, DynamoDB, Iceberg, Athena and QuickSight in one architecture.',
+    'Understand the data contract, PII fields, state machine and idempotency.',
+    'Validate masked views, the BI data boundary, KMS, S3 lifecycle, IAM boundaries and redaction.',
+    'Run the local pipeline before preparing an AWS staging deployment.'
+  ],
+  problems: [
+    { title: 'Prevent data loss', text: 'Write to S3 Raw before sending events to SQS; use the DLQ for failed records and reconciliation for missed events. Replay must support dry-run and preserve payloads.' },
+    { title: 'Keep order state correct', text: 'SQS FIFO sequences events by order; the Processor and Lakehouse state machine protect against stale events, terminal-state overwrites and duplicate writes.' },
+    { title: 'Keep raw PII out of BI', text: 'The orders table is a protected surface. BI uses orders_masked and delivery_kpis; the masked view must preserve REDACTED values.' },
+    { title: 'Make redaction durable', text: 'Redaction updates DynamoDB and Iceberg, sets is_redacted=true and prevents later write paths from restoring PII.' }
+  ],
+  architecture: [
+    { title: 'Ingestion', items: ['GHN calls the Webhook Receiver through API Gateway; the receiver authenticates callbacks.', 'Write payloads to S3 Raw, then publish events to SQS FIFO with MessageGroupId = order_code.', 'The reconciler uses a Watchlist and fencing lease.'] },
+    { title: 'Processing and serving', items: ['The Processor reads SQS events; the Transformer normalizes status, timestamps, numeric fields and delivery attempts.', 'OrderWriter uses conditional expressions for DynamoDB; malformed records and write failures go to the DLQ.', 'The Bronze writer stores the raw URI and hash for traceability.'] },
+    { title: 'Lakehouse', items: ['Bronze stores event metadata and raw object references; Bronze staging flattens JSON and normalizes types.', 'Silver order_events is append-only history; Silver orders stores current state.', 'Gold delivery_kpis contains no PII; Athena/Trino runs MERGE, KPI refresh and maintenance.'] }
+  ],
+  security: {
+    encryption: ['S3 Raw uses RawDataKey; S3 Curated uses CuratedDataKey; rotation is enabled for both keys.', 'S3 enables Block Public Access, SSL enforcement and versioning; Raw transitions from Standard to Glacier after 30 days and expires after 365 days.', 'DynamoDB/SQS use AWS-managed KMS encryption within the agreed scope.'],
+    masking: ['to_name → N***', 'to_phone → 090*****89', 'to_address → excluded from orders_masked', 'REDACTED → preserved'],
+    access: ['BI Analyst: orders_masked and delivery_kpis only.', 'Customer Support/Operations: business-scoped point lookup.', 'Processor/Reconciler: least privilege for pipeline paths.', 'Athena/Step Functions: required curation permissions.', 'Security/Admin: audit and approved redaction.'],
+    forgotten: ['Redaction sets to_name, to_phone and to_address to REDACTED in DynamoDB Orders and Iceberg orders.', 'Set is_redacted=true and redacted_at; redact_order.py defaults to dry-run and supports --apply and idempotency.'],
+    audit: ['scan_pii.py checks masked views, Gold SQL, BI SQL, sanitized fixtures and log patterns that could expose raw order data.']
+  },
+  timeline: [
+    { title: 'Step 1 — Review documentation and data contract', items: ['Review the Proposal, ADR, architecture and data contract.', 'Identify each layer’s source of truth, PII fields and access boundaries.'] },
+    { title: 'Step 2 — Set up the local environment', items: ['LocalStack emulates S3, DynamoDB, SQS and required AWS APIs.', 'MinIO stores objects; Iceberg REST manages the catalog; Trino provides the SQL engine.'], code: 'docker compose up -d\npython3 scripts/init_local_env.py\npython3 scripts/init_lakehouse_local.py' },
+    { title: 'Step 3 — Seed and run sample data', items: ['Seed GHN demo events, project Bronze to staging, and refresh Silver and Gold.', 'Check current state, event history and KPI output.'] },
+    { title: 'Step 4 — Validate BI and masking', items: ['Create orders_masked and run scripts/verify_bi_kpis.py.', 'Check masked names/phone numbers and confirm BI contains no raw phone numbers.'] },
+    { title: 'Step 5 — Validate CDK and lifecycle', items: ['Run cdk synth --app "python3 cdk/app.py".', 'Verify the 30-day Glacier transition, 365-day expiration and enabled KMS key rotation.'] },
+    { title: 'Step 6 — Validate redaction', items: ['Create a DynamoDB item with synthetic PII; run a redaction dry-run, then --apply.', 'Verify REDACTED in DynamoDB and Iceberg, refresh Silver, confirm PII does not return and confirm a repeat run reports already-redacted.'] },
+    { title: 'Step 7 — Review and hand over', items: ['Run the PII scan, validate fixtures and run the full test suite; review shared Processor/Iceberg contracts.', 'Create a PR to develop and document local verification plus outstanding AWS staging checks.'] }
+  ],
+  modules: {
+    headers: ['Domain', 'Scope', 'Key deliverables'],
+    rows: [
+      ['Ingestion', 'Webhook, reconciliation and event intake', 'Webhook Receiver, Reconciliation, Watchlist, SQS FIFO'],
+      ['Serving', 'Shipment state processing and operational lookup', 'Transformer, DynamoDB writer, state machine, DLQ routing'],
+      ['Lakehouse', 'History, current state and analytics', 'Iceberg schema, staging, MERGE, Gold KPIs, maintenance'],
+      ['Security / Compliance', 'Data protection and access control', 'KMS/lifecycle, masking, IAM matrix, redaction, PII scan'],
+      ['QA / BI', 'Reliability validation and KPI delivery', 'Chaos suite, reconciliation checks, KPI verification, dashboard kit']
+    ]
+  },
+  figures: [
+    {
+      src: './assets/images/proposal/aws-architecture.png',
+      alt: 'Overall GHN Logistics Analytics Platform architecture on AWS ap-southeast-1',
+      caption: 'Overall serverless dual-path data lakehouse architecture on AWS (ap-southeast-1)',
+      links: [{ label: 'Download draw.io diagram (.xml)', url: 'https://nguyendinhtanloc-org.github.io/ndtloc_fcaj/files/aws-architecture.drawio.xml' }]
+    }
+  ],
+  securityDeliverables: [
+    'ADR 006 and security/compliance documentation.',
+    'BaseStack KMS/lifecycle controls and sql/05_create_masked_views.sql.',
+    'docs/iam-role-matrix.md and persona-based access.',
+    'scripts/redact_order.py, scripts/scan_pii.py and sql/08_add_redaction_columns.sql.',
+    'Redaction fence in Processor/Iceberg MERGE, runbook and compliance evidence.'
+  ],
+  limitations: [
+    'cdk synth validates templates only; it does not change an AWS account.',
+    'LocalStack, MinIO and Trino do not fully replace real AWS services.',
+    'Production Athena uses a dynamic view; a local Trino fallback may materialize a masked table that must be rebuilt after source changes.',
+    'Verify IAM Analyst AccessDenied behavior and audit CloudWatch logs after deploying Lambda to AWS staging.',
+    'Never place real credentials or PII in fixtures, logs, Git or the website.',
+    'Restore Raw objects from Glacier before replay or backfill.'
+  ]
 };
 
 export function workshopForLanguage(language) {

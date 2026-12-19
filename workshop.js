@@ -5,31 +5,77 @@ export const workshop = {
   title: 'Workshop: GHN Logistics Analytics Platform – Data Lakehouse & Apache Iceberg',
   sourceUrl: `${workshopBase}`,
   metadata: [
-    { label: 'Mã nguồn Workshop', value: 'aws-workshop', url: 'https://github.com/nguyendinhtanloc-Org/aws-workshop/' },
-    { label: 'Vai trò trực tiếp thực hiện', value: 'Member 3 – Data Lakehouse & Athena Iceberg Engineer (Nguyễn Đình Tấn Lộc)' },
-    { label: 'Trạng thái triển khai', value: 'Đã kiểm thử hoàn chỉnh trên môi trường Local Docker (LocalStack + MinIO + Iceberg REST + Trino 435) với 69/69 Unit Tests & 6/6 Chaos Tests; hạ tầng AWS CDK (Python) đã vượt qua cdk synth và đang trong quá trình triển khai lên AWS Staging.' }
+    { label: 'Dự án', value: 'GHN Logistics Analytics Platform' },
+    { label: 'Kiến trúc', value: 'Webhook-first, event-driven, Apache Iceberg, Athena v3, DynamoDB và QuickSight' },
+    { label: 'Mã nguồn', value: 'aws-workshop', url: 'https://github.com/nguyendinhtanloc-Org/aws-workshop/' }
+  ],
+  overview: 'Workshop trình bày cách dựng và kiểm chứng toàn bộ nền tảng dữ liệu logistics, từ ingestion và operational serving đến analytical lakehouse, BI, bảo mật và khả năng phục hồi. Mục tiêu là hiểu cách toàn hệ thống phối hợp khi có lỗi, duplicate, event sai thứ tự, dữ liệu cá nhân và các giới hạn về quyền truy cập/chi phí.',
+  flow: ['GHN Webhook', 'API Gateway / Webhook Receiver', 'S3 Raw + SQS FIFO', 'Processor Lambda', 'DynamoDB + Bronze', 'Iceberg Silver', 'Gold KPI / Masked View', 'QuickSight'],
+  goals: [
+    'Giải thích end-to-end data flow và sự khác nhau giữa operational serving với analytical serving.',
+    'Kết hợp S3, SQS, Lambda, DynamoDB, Iceberg, Athena và QuickSight trong một kiến trúc thống nhất.',
+    'Nhận biết data contract, trường PII, state machine và idempotency.',
+    'Kiểm tra masked view, BI data boundary, KMS, S3 lifecycle, IAM boundary và redaction.',
+    'Chạy pipeline local trước khi chuẩn bị triển khai AWS staging.'
+  ],
+  problems: [
+    { title: 'Không mất dữ liệu', text: 'S3 Raw được ghi trước khi event vào SQS; DLQ giữ record lỗi; reconciliation bù event thiếu. Replay cần dry-run và không được làm mất payload.' },
+    { title: 'Trạng thái đơn chính xác', text: 'SQS FIFO giữ thứ tự theo đơn; Processor và Lakehouse dùng state machine để chống stale event, terminal overwrite và duplicate write.' },
+    { title: 'BI không thấy PII thô', text: 'Bảng orders là protected surface. BI chỉ dùng orders_masked và delivery_kpis; masked view phải giữ nguyên giá trị REDACTED.' },
+    { title: 'Redaction bền vững', text: 'Redaction cập nhật DynamoDB và Iceberg, đặt is_redacted=true và ngăn các write path sau đó khôi phục PII.' }
+  ],
+  architecture: [
+    { title: 'Ingestion', items: ['GHN gọi Webhook Receiver qua API Gateway; Receiver xác thực callback.', 'Payload được ghi vào S3 Raw rồi event được đưa vào SQS FIFO với MessageGroupId = order_code.', 'Reconciler dùng Watchlist và fencing lease để đối soát.'] },
+    { title: 'Processing và serving', items: ['Processor đọc event từ SQS; Transformer chuẩn hóa status, timestamp, numeric fields và delivery attempt.', 'OrderWriter ghi DynamoDB bằng conditional expression; record malformed hoặc write failure được đưa vào DLQ.', 'Bronze writer lưu raw URI và hash để truy vết.'] },
+    { title: 'Lakehouse', items: ['Bronze giữ event metadata và raw object reference; Bronze staging làm phẳng JSON và chuẩn hóa kiểu dữ liệu.', 'Silver order_events là lịch sử append-only; Silver orders là current state.', 'Gold delivery_kpis không có PII; Athena/Trino chạy MERGE, refresh KPI và maintenance.'] }
+  ],
+  security: {
+    encryption: ['S3 Raw dùng RawDataKey; S3 Curated dùng CuratedDataKey; cả hai key bật rotation.', 'S3 bật Block Public Access, SSL enforcement và versioning; Raw chuyển Standard → Glacier sau 30 ngày và hết hạn sau 365 ngày.', 'DynamoDB/SQS dùng AWS-managed KMS encryption theo scope đã chốt.'],
+    masking: ['to_name → N***', 'to_phone → 090*****89', 'to_address không xuất hiện trong orders_masked', 'REDACTED được giữ nguyên.'],
+    access: ['BI Analyst: chỉ orders_masked và delivery_kpis.', 'CSKH/Operations: point lookup theo nghiệp vụ.', 'Processor/Reconciler: quyền tối thiểu cho pipeline path.', 'Athena/Step Functions: quyền curation cần thiết.', 'Security/Admin: audit và redaction theo approval.'],
+    forgotten: ['Redaction cập nhật to_name, to_phone, to_address thành REDACTED trên DynamoDB Orders và Iceberg orders.', 'Đặt is_redacted=true và redacted_at; redact_order.py mặc định dry-run, hỗ trợ --apply và idempotency.'],
+    audit: ['scan_pii.py kiểm tra masked view, Gold SQL, BI SQL, sanitized fixtures và log pattern có thể in raw order.']
+  },
+  timeline: [
+    { title: 'Bước 1 — Đọc tài liệu và data contract', items: ['Đọc Proposal, ADR, architecture và data contract.', 'Xác định source of truth từng lớp, trường PII và data access boundary.'] },
+    { title: 'Bước 2 — Dựng local environment', items: ['LocalStack mô phỏng S3, DynamoDB, SQS và AWS APIs cần thiết.', 'MinIO lưu object; Iceberg REST quản lý catalog; Trino cung cấp SQL engine.'], code: 'docker compose up -d\npython3 scripts/init_local_env.py\npython3 scripts/init_lakehouse_local.py' },
+    { title: 'Bước 3 — Seed và chạy pipeline mẫu', items: ['Seed GHN demo events; project Bronze sang staging; refresh Silver và Gold.', 'Kiểm tra current state, event history và KPI output.'] },
+    { title: 'Bước 4 — Kiểm tra BI và masking', items: ['Tạo orders_masked và chạy scripts/verify_bi_kpis.py.', 'Kiểm tra name/phone đã mask; xác nhận BI không có số điện thoại dạng thô.'] },
+    { title: 'Bước 5 — Kiểm tra CDK và lifecycle', items: ['Chạy cdk synth --app "python3 cdk/app.py".', 'Xác nhận Glacier transition 30 ngày, expiration 365 ngày và KMS key rotation đã bật.'] },
+    { title: 'Bước 6 — Kiểm tra redaction', items: ['Tạo DynamoDB item với PII giả lập; chạy redaction dry-run rồi --apply.', 'Xác minh DynamoDB và Iceberg đều có REDACTED; refresh Silver, bảo đảm PII không hồi sinh và lần chạy lặp trả already-redacted.'] },
+    { title: 'Bước 7 — Review và bàn giao', items: ['Chạy PII scan, validate fixtures và full test suite; review shared contract giữa Processor/Iceberg.', 'Tạo PR vào develop và ghi rõ local verification cùng các bước cần xác nhận trên AWS staging.'] }
+  ],
+  securityDeliverables: [
+    'ADR 006 và tài liệu security/compliance.',
+    'BaseStack KMS/lifecycle controls và sql/05_create_masked_views.sql.',
+    'docs/iam-role-matrix.md cùng quyền truy cập theo persona.',
+    'scripts/redact_order.py, scripts/scan_pii.py và sql/08_add_redaction_columns.sql.',
+    'Redaction fence ở Processor/Iceberg MERGE, runbook và compliance evidence.'
+  ],
+  limitations: [
+    'cdk synth chỉ kiểm tra template, chưa thay đổi AWS account.',
+    'LocalStack, MinIO và Trino không thay thế hoàn toàn AWS thật.',
+    'Athena production dùng view động; local Trino fallback có thể materialize masked table nên cần rebuild sau khi source thay đổi.',
+    'IAM Analyst AccessDenied và CloudWatch log audit cần được xác minh sau khi Lambda deploy lên AWS staging.',
+    'Không đưa credentials hoặc PII thật vào fixture, log, Git hay website.',
+    'Raw đã chuyển Glacier cần được restore trước khi replay/backfill.'
   ],
   modules: {
-    headers: ['Module', 'Phụ trách', 'Thành phần cốt lõi'],
+    headers: ['Module / domain', 'Phạm vi', 'Deliverables chính'],
     rows: [
-      ['Module 01', 'Member 1 (Tech Lead & Webhook)', 'Docker Compose Harness, API Gateway + HMAC-SHA256 Webhook Receiver, S3 Raw, SQS FIFO, Reconciliation Lambda'],
-      ['Module 02', 'Member 2 (Serving & State Machine)', 'Lambda Processor, Two-Level State Machine (transformer.py), DynamoDB Orders (ddb_writer.py, < 15 ms)'],
-      ['Module 03 (Trọng tâm)', 'Member 3 – Nguyễn Đình Tấn Lộc', 'Medallion Data Lakehouse trên Apache Iceberg (Bronze → Staging → Silver → Gold), Trino/Athena v3 SQL MERGE INTO, OPTIMIZE/VACUUM, AWS CDK AnalyticsStack & Step Functions'],
-      ['Module 04', 'Member 4 (Security & Compliance)', 'Luật 91/2025/QH15, KMS CMK, S3 Lifecycle, Masking View orders_masked, redact_order.py (REDACTED)'],
-      ['Module 05', 'Member 5 (QA, Chaos & BI)', 'Simulator 10.000 đơn, 6 kịch bản Chaos Test (TC-01 → TC-06), Amazon QuickSight KPI Dashboard']
+      ['Ingestion', 'Webhook, reconciliation và event intake', 'Webhook Receiver, Reconciliation, Watchlist, SQS FIFO'],
+      ['Serving', 'Xử lý trạng thái vận đơn và truy vấn vận hành', 'Transformer, DynamoDB writer, state machine, DLQ routing'],
+      ['Lakehouse', 'Lưu lịch sử, current state và phân tích', 'Iceberg schema, staging, MERGE, Gold KPI, maintenance'],
+      ['Security / Compliance', 'Bảo vệ dữ liệu và kiểm soát truy cập', 'KMS/lifecycle, masking, IAM matrix, redaction, PII scan'],
+      ['QA / BI', 'Kiểm chứng độ tin cậy và phân phối KPI', 'Chaos suite, reconciliation checks, KPI verification, dashboard kit']
     ]
   },
   figures: [
     {
       src: './assets/images/proposal/aws-architecture.png',
-      alt: 'Kiến trúc tổng thể GHN Logistics Analytics Platform trên AWS',
-      caption: 'Kiến trúc Tổng thể Serverless Dual-Path Data Lakehouse trên AWS (ap-southeast-1)',
+      alt: 'Kiến trúc tổng thể GHN Logistics Analytics Platform trên AWS ap-southeast-1',
+      caption: 'Kiến trúc tổng thể Serverless Dual-Path Data Lakehouse trên AWS (ap-southeast-1)',
       links: [{ label: 'Tải file sơ đồ draw.io (.xml)', url: 'https://nguyendinhtanloc-org.github.io/ndtloc_fcaj/files/aws-architecture.drawio.xml' }]
-    },
-    {
-      src: './assets/images/proposal/ghn-lakehouse-medallion.svg',
-      alt: 'Kiến trúc Module 03 – Apache Iceberg Medallion Lakehouse',
-      caption: 'Kiến trúc Module 03 – Apache Iceberg Medallion Lakehouse'
     }
   ],
   chapters: [
@@ -40,15 +86,15 @@ export const workshop = {
       description: 'Kiến trúc 5 module & lý do chọn Athena v3 Serverless Iceberg thay Glue PySpark',
       sections: [
         {
-          title: '1. Bối Cảnh & Vai Trò Của Module 03 (Data Lakehouse)',
+          title: '1. Bối Cảnh Dự Án & Luồng Dữ Liệu End-to-End',
           blocks: [
-            { type: 'paragraph', text: 'Trong dự án GHN Logistics Analytics Platform (aws-workshop), dữ liệu vận đơn có 3 đặc điểm khó:' },
+            { type: 'paragraph', text: 'GHN Logistics Analytics Platform là nền tảng dữ liệu logistics end-to-end: nhận sự kiện từ GHN, hỗ trợ tra cứu vận hành, lưu lịch sử và cung cấp KPI cho BI. Dữ liệu vận đơn có trạng thái mutable, event có thể trùng/sai thứ tự và payload chứa PII.' },
             { type: 'list', items: [
-              'Quy mô: ~30.000 đơn/ngày (~1.250 bản ghi/giờ), 60.000–90.000 đơn đang mở đồng thời.',
-              'Dữ liệu có biến đổi trạng thái (Mutable): Mỗi đơn chuyển qua 5–7 trạng thái trước khi kết thúc, nên cần khả năng ACID Upsert theo từng dòng (MERGE INTO) thay vì chỉ ghi file Parquet thuần.',
-              'Sự kiện đến lệch thứ tự (Out-of-Order & Clock Skew): Webhook có thể đến muộn hoặc lặp lại ngoài cửa sổ 5 phút của SQS FIFO.'
+              'Ingestion: GHN Webhook → API Gateway/Receiver → S3 Raw + SQS FIFO; Reconciliation bù webhook bị mất.',
+              'Operational serving: Processor + two-level state machine → DynamoDB point lookup và Watchlist.',
+              'Analytical serving: Bronze → staging → Iceberg Silver history/current state → Gold KPI, masked view và QuickSight.',
+              'Cross-cutting controls: KMS, IAM least privilege, lifecycle, masking, redaction, monitoring và budget guardrails.'
             ] },
-            { type: 'paragraph', text: 'Với vai trò Member 3 – Data Lakehouse & Athena Iceberg Engineer, tôi phụ trách toàn bộ tầng Medallion Lakehouse trên chuẩn bảng mở Apache Iceberg: chuyển hóa dữ liệu từ Bronze → Bronze Staging → Silver (order_events, orders) → Gold (delivery_kpis, shop_daily_kpis, route_kpis).' },
             { type: 'image', src: './assets/images/proposal/aws-architecture.png', alt: 'Kiến trúc AWS — GHN Logistics Analytics Platform', caption: 'Hình 1: Kiến trúc Tổng thể Serverless Dual-Path Data Lakehouse trên AWS (ap-southeast-1)', links: [{ label: 'Tải file sơ đồ draw.io (.xml)', url: 'https://nguyendinhtanloc-org.github.io/ndtloc_fcaj/files/aws-architecture.drawio.xml' }] }
           ]
         },
@@ -65,12 +111,14 @@ export const workshop = {
           ]
         },
         {
-          title: '3. Danh Sách Mã Nguồn Sở Hữu (Member 3)',
+          title: '3. Phạm Vi Triển Khai Theo Domain',
           blocks: [
             { type: 'list', items: [
-              'SQL DDL/DML/Maintenance (sql/): 01_create_iceberg_tables.sql, 02_merge_order_events.sql, 03_merge_orders.sql, 04_maintenance.sql, 06_create_local_lakehouse.sql, 07_refresh_gold_kpis.sql, 09_refresh_shop_daily_kpis.sql, 10_refresh_route_kpis.sql.',
-              'Runtime & Scripts: src/shared/trino_client.py, src/lambda/processor/bronze.py, scripts/init_lakehouse_local.py, scripts/project_bronze_to_staging.py, scripts/run_lakehouse_local.py, scripts/demo_lakehouse_dataset.py, scripts/validate_lakehouse.py.',
-              'Hạ tầng AWS CDK & Kiểm thử: cdk/stacks/analytics_stack.py, tests/test_lakehouse_projection.py, tests/test_analytics_stack.py.'
+              'Ingestion & Integration: Webhook Receiver, reconciliation, Watchlist, SQS FIFO và hạ tầng tích hợp.',
+              'Operational Serving: Processor, DynamoDB Orders, state machine và DLQ routing.',
+              'Lakehouse & Analytics: Iceberg schema, staging, MERGE, Gold KPI, Athena/Trino và maintenance.',
+              'Security & Compliance: KMS/lifecycle, masking, IAM boundary, redaction và PII scan.',
+              'Quality & BI: chaos tests, reconciliation validation, KPI verification và dashboard kit.'
             ] }
           ]
         }
@@ -292,7 +340,7 @@ VACUUM ghn_analytics.delivery_kpis;` },
           blocks: [{ type: 'paragraph', text: 'Toàn bộ 5 CDK Stack (BaseStack, IngestionStack, ProcessingStack, AnalyticsStack, MonitoringStack) đã hoàn thiện mã nguồn Python, vượt qua bộ kiểm thử template assertion (tests/test_analytics_stack.py) và cdk synth, hiện đang trong quá trình deploy lên môi trường AWS Staging.' }]
         },
         {
-          title: '1. Cấu Trúc cdk/stacks/analytics_stack.py (Member 3 Sở Hữu)',
+          title: '1. Cấu Trúc cdk/stacks/analytics_stack.py',
           blocks: [
             { type: 'paragraph', text: 'AnalyticsStack khai báo tự động toàn bộ hạ tầng Lakehouse trên AWS:' },
             { type: 'list', ordered: true, items: [
@@ -480,3 +528,5 @@ done` },
     }
   ]
 };
+
+workshop.chapters = workshop.chapters.filter(chapter => ['5.9', '5.10', '5.11'].includes(chapter.id));

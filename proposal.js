@@ -2,42 +2,35 @@ export const proposal = {
   title: 'GHN Logistics Analytics Platform',
   vietnameseTitle: 'Nền Tảng Dữ Liệu Logistics Cho GHN',
   sourceUrl: 'https://nguyendinhtanloc-org.github.io/ndtloc_fcaj/2-proposal/',
-  teamMember: {
-    name: 'Võ Minh Khôi',
-    role: 'Member 4: Security & Compliance'
-  },
-  proposedBy: {
-    name: 'Nguyễn Đình Tấn Lộc',
-    role: 'Data Engineering – Member 3: Data Lakehouse & Athena Iceberg Engineer'
-  },
   metadata: [
-    { label: 'Vai trò hệ thống', value: 'Nền tảng dữ liệu phía doanh nghiệp / đối tác tích hợp (Merchant Data Platform), kết nối dịch vụ vận chuyển Giao Hàng Nhanh (GHN)' },
-    { label: 'Mã nguồn dự án', value: 'GitHub Repository: GHN Logistics Analytics Platform', url: 'https://github.com/nguyendinhtanloc-Org/aws-workshop/' },
-    { label: 'Trạng thái', value: 'Kiến trúc đã chốt, hoàn thiện kiểm thử Local Docker (Trino + MinIO + Iceberg REST + LocalStack) & đang triển khai AWS CDK lên môi trường AWS Staging' }
+    { label: 'Phạm vi', value: 'Nền tảng dữ liệu logistics end-to-end, tích hợp Giao Hàng Nhanh (GHN)' },
+    { label: 'Kiến trúc', value: 'Webhook-first, event-driven, dual-path serving và analytical lakehouse' },
+    { label: 'Mã nguồn dự án', value: 'GitHub Repository: GHN Logistics Analytics Platform', url: 'https://github.com/nguyendinhtanloc-Org/aws-workshop/' }
   ],
   summary: {
-    description: 'Hệ thống thu thập, xử lý thời gian thực và phân tích dữ liệu vận đơn Giao Hàng Nhanh (GHN) trên AWS bằng hai đường dữ liệu tách biệt:',
+    description: 'GHN Logistics Analytics Platform thu thập dữ liệu vận đơn, xử lý gần thời gian thực, lưu lịch sử thay đổi trạng thái và cung cấp dữ liệu cho báo cáo vận hành. Cùng một nguồn dữ liệu hỗ trợ hai nhóm người dùng: bộ phận CSKH/vận hành tra cứu trạng thái hiện tại và nhóm BI/quản lý theo dõi chất lượng giao hàng, tỷ lệ hoàn, thời gian giao cùng hiệu quả theo khu vực.',
     headers: ['Tiêu chí', 'Đường phục vụ vận hành (Serving)', 'Đường phục vụ phân tích (Analytics Lakehouse)'],
     rows: [
-      ['Nguồn chính', 'Webhook (GHN đẩy sang)', 'Webhook + đối soát bù giờ hằng ngày (03:00)'],
-      ['Lưu trữ phục vụ', 'Amazon DynamoDB (tra cứu 1 đơn)', 'Apache Iceberg trên S3 (Bronze → Staging → Silver → Gold)'],
-      ['Engine xử lý', 'AWS Lambda', 'Amazon Athena Engine v3 Serverless (MERGE INTO)'],
-      ['Độ tươi dữ liệu', '< 5 giây', '<= 60 phút'],
-      ['Người dùng', 'CSKH, Vận hành', 'BI / Phân tích (Amazon QuickSight)']
+      ['Nhu cầu', 'Tra cứu nhanh trạng thái hiện tại của một đơn', 'Theo dõi KPI như FADR, Return Rate, Lead Time, COD và Shipping Fee'],
+      ['Luồng dữ liệu', 'Webhook → SQS FIFO → Lambda → DynamoDB', 'S3 / Iceberg → Athena → QuickSight'],
+      ['Độ tin cậy', 'Conditional write, state machine và DLQ', 'Raw backup, reconciliation, lịch sử Iceberg và replay']
     ],
     decisions: [
-      'Webhook-first, polling chỉ để đối soát: Polling toàn bộ 60.000–90.000 đơn mở mỗi 5 phút sẽ tạo 17–26 triệu API call/ngày (~200–300 call/giây) và chắc chắn bị GHN rate-limit (429). Do đó, hệ thống nhận Webhook làm luồng chính, còn Polling chỉ chạy 1 lần/ngày lúc 03:00 để bù các webhook bị rớt.',
+      'Webhook-first thay cho polling liên tục: GHN chủ động gửi callback khi đơn được tạo hoặc đổi trạng thái; reconciliation chạy định kỳ chỉ để bù webhook bị mất hoặc gián đoạn kết nối.',
       'Apache Iceberg + Athena v3 Serverless thay vì AWS Glue PySpark (ADR 005): Đơn hàng đổi trạng thái 5–7 lần trong vòng đời nên cần upsert theo dòng. Athena v3 MERGE INTO serverless giải quyết trọn vẹn với chi phí dưới $2/tháng, thay vì bật cụm Glue Spark hằng giờ ($30–$60/tháng).',
-      'Không ghi đè trạng thái đã kết thúc (Two-Level State Machine): Đơn đã delivered (hoặc thuộc 7 nhóm terminal states) không bao giờ bị một event cũ đến muộn ghi đè, đồng thời vẫn cho phép vòng lặp giao lại hợp lệ (delivery_attempt = 2).'
+      'Tách hai đường phục vụ: DynamoDB tối ưu point lookup cho vận hành, trong khi S3/Iceberg/Athena lưu lịch sử và tổng hợp dữ liệu cho BI.',
+      'Bảo vệ dữ liệu xuyên suốt: Raw backup, least privilege, masked view, Gold không PII và redaction fence phối hợp để đáp ứng yêu cầu audit và privacy.'
     ],
-    cost: 'Chi phí ước tính toàn hệ thống: ~$40/tháng, nằm gọn trong hạn mức credit $200 cho 3 tháng.'
+    cost: 'Chi phí ước tính toàn hệ thống: khoảng ~$40/tháng.'
   },
   context: {
-    description: 'Ba đặc điểm của dữ liệu vận đơn GHN quyết định toàn bộ kiến trúc:',
+    description: 'Các đặc điểm vận hành và dữ liệu logistics quyết định thiết kế tổng thể của platform:',
     points: [
-      'Quy mô: ~30.000 đơn/ngày, 60.000–90.000 đơn đang mở tại mọi thời điểm.',
-      'Biến động trạng thái (Mutable): Mỗi đơn chuyển qua 5–7 trạng thái (ready_to_pick → picking → storing → delivering → delivered), không phải dữ liệu append-only thuần.',
-      'API không hỗ trợ list-orders: Phải biết order_code mới gọi được chi tiết đơn, nên danh sách đơn đang mở (Watchlist) phải được quản lý như một state của pipeline trên DynamoDB.'
+      'GHN không cung cấp luồng list orders phù hợp cho polling liên tục. Watchlist trong DynamoDB quản lý các đơn còn mở và loại chúng khỏi đối soát sau terminal state.',
+      'Event có thể trùng hoặc đến sai thứ tự. State machine hai cấp áp dụng is_terminal > delivery_attempt > phase_rank > updated_at, bảo vệ terminal state nhưng vẫn cho phép một lần giao lại hợp lệ.',
+      'Đẩy event thẳng vào queue mà chưa lưu payload gốc làm giảm khả năng phục hồi. Webhook Receiver ghi S3 Raw trước khi event đi tiếp để hỗ trợ audit, replay và backfill.',
+      'Payload chứa tên, số điện thoại và địa chỉ người nhận. Dữ liệu gốc cần được bảo vệ; BI chỉ dùng masked view và Gold KPI không chứa PII.',
+      'Raw cần retention phù hợp: Standard 30 ngày → Glacier → hết hạn sau 365 ngày. Phải restore object trước khi replay/backfill dữ liệu đã chuyển Glacier.'
     ]
   },
   goals: [
@@ -46,19 +39,28 @@ export const proposal = {
     'Cập nhật báo cáo KPI vận hành (FADR, Return Rate, OTDR, Lead Time) trong <= 60 phút.',
     'Tuân thủ Luật Bảo vệ Dữ liệu Cá nhân 91/2025/QH15: tầng BI không nhìn thấy PII thô (sử dụng View che mờ orders_masked và quy trình REDACTED).'
   ],
+  inScope: [
+    'GHN Webhook Receiver, API Gateway, Daily Reconciliation Lambda, SQS FIFO, DLQ và replay.',
+    'Processor Lambda, state machine, DynamoDB Orders/Watchlist/Reconciliation State.',
+    'S3 Raw/Bronze, Iceberg Silver/Gold, Athena v3, Trino local và Step Functions.',
+    'QuickSight data source, KPI queries, KMS, S3 lifecycle, IAM boundary, masking, redaction, monitoring, alarms, budget guardrail và runbook.'
+  ],
   outOfScope: [
-    'Không quản lý danh mục sản phẩm, tồn kho, đối soát tiền mặt.',
-    'Không thay thế hệ thống OMS nội bộ của doanh nghiệp.'
+    'Quản lý sản phẩm, tồn kho hoặc OMS.',
+    'Thanh toán và đối soát tài chính đầy đủ.',
+    'Quản lý hệ thống nội bộ của GHN hoặc cam kết SLA chính thức với bên thứ ba.',
+    'Production deployment khi chưa có tài khoản, phê duyệt và quy trình vận hành phù hợp.'
   ],
   architecture: {
     headers: ['Tầng', 'Lưu trữ', 'Vai trò nguồn sự thật', 'Thời gian lưu giữ'],
     rows: [
       ['Raw', 'S3 raw/', 'Sao lưu nguyên bản mọi payload Webhook/API', '30 ngày Standard → Glacier, hết hạn 365 ngày'],
-      ['Bronze & Staging', 'S3 bronze_staging/ (JSON + Iceberg)', 'Dữ liệu đầu vào chuẩn hóa & bảng cách ly lỗi quarantine_records', 'Rolling buffer 7–30 ngày'],
-      ['Silver', 'Iceberg ghn_analytics.orders & order_events', 'Trạng thái hiện hành + nhật ký chuyển trạng thái bất biến', 'Không giới hạn'],
-      ['Gold', 'Iceberg ghn_analytics.delivery_kpis, shop_daily_kpis, route_kpis', 'KPI vận hành tổng hợp (0 cột PII)', 'Không giới hạn'],
+      ['Bronze', 'S3 / Iceberg', 'Event metadata, raw URI và dữ liệu staging; chỉ pipeline truy cập', 'Không dùng trực tiếp cho BI'],
+      ['Silver order_events', 'Iceberg', 'Lịch sử chuyển trạng thái append-only', 'Nguồn lịch sử và KPI'],
+      ['Silver orders', 'Iceberg', 'Trạng thái hiện hành của mỗi đơn', 'Dữ liệu chi tiết; BI qua view'],
+      ['Gold', 'Iceberg delivery_kpis', 'KPI tổng hợp theo ngày/tuyến, không có PII', 'Phù hợp cho BI'],
       ['Serving', 'DynamoDB (orders, watchlist, state)', 'Tra cứu điểm 1 đơn (< 15 ms) & khóa phân tán', 'Không giới hạn'],
-      ['Lỗi (DLQ)', 'SQS DLQ', 'Lưu mọi bản ghi malformed để replay qua replay_dlq.py', '14 ngày']
+      ['Lỗi (DLQ)', 'SQS DLQ', 'Record lỗi chờ kiểm tra và replay', '14 ngày']
     ]
   },
   figures: [
@@ -68,29 +70,13 @@ export const proposal = {
       caption: 'Hình 1: Kiến trúc Tổng thể Serverless Dual-Path — GHN Logistics Analytics Platform trên AWS (ap-southeast-1)',
       downloadUrl: 'https://nguyendinhtanloc-org.github.io/ndtloc_fcaj/files/aws-architecture.drawio.xml',
       downloadLabel: 'Tải file sơ đồ draw.io (.xml)'
-    },
-    {
-      src: './assets/images/proposal/ghn-lakehouse-medallion.svg',
-      alt: 'Kiến trúc chi tiết Module 03 – Apache Iceberg Medallion Lakehouse',
-      caption: 'Hình 2: Kiến trúc Chi tiết Module 03 – Medallion Data Lakehouse trên Apache Iceberg (Member 3 phụ trách)'
     }
   ],
-  stateMachine: {
-    precedence: 'is_terminal DESC > delivery_attempt DESC > phase_rank DESC > updated_at DESC',
-    points: [
-      'Trạng thái kết thúc là bất biến: 7 trạng thái terminal (delivered, returned, cancelled, lost, damage, scrap, exception) không bị ghi đè bởi sự kiện cũ đến muộn.',
-      'Đếm số lượt giao (delivery_attempt): Tính từ mảng log lịch sử (1 + số lần delivery_fail trước đó). Nhờ delivery_fail không phải terminal state, lần giao lại (attempt = 2) ghi đè hợp lệ lên lần giao lỗi (attempt = 1).',
-      'Bảo trì Lakehouse tách khung giờ (chống lỗi Iceberg OCC): Step Functions chạy MERGE mỗi giờ, còn OPTIMIZE REWRITE DATA USING BIN_PACK và VACUUM chạy tách biệt lúc 02:00 AM ICT hàng ngày.'
-    ]
-  },
-  security: [
-    'Mã hóa at-rest: S3 Raw/Curated dùng AWS KMS CMK (có key rotation); DynamoDB và SQS dùng AWS-managed KMS.',
-    'Masking ở tầng BI: View ghn_analytics.orders_masked che mờ to_phone (090*****89) và to_name (N***).',
-    'Right to be Forgotten: Script scripts/redact_order.py cập nhật PII sang REDACTED đồng bộ trên cả DynamoDB và Iceberg silver.orders.'
-  ],
-  tests: [
-    '69/69 Unit Tests pass 100% không cần mạng (python3 run_tests.py).',
-    '6 kịch bản Chaos Tests (TC-01 → TC-06) chạy trên Docker Harness (Trino 435 + MinIO + Iceberg REST + LocalStack) kiểm chứng FIFO sequencing, giao lại lần 2, chống out-of-order stale, idempotent event log, bung mảng log và Athena/Trino SQL parity.'
+  components: [
+    { title: 'API Gateway và Webhook Receiver', details: ['Xác thực callback bằng HMAC hoặc shared token; parse, normalize và enrich dữ liệu khi cần.', 'Ghi payload gốc vào S3 Raw, đăng ký order vào Watchlist phù hợp và đẩy normalized event vào SQS FIFO.', 'Receiver không tính KPI hoặc cập nhật trực tiếp Silver/Gold.'] },
+    { title: 'SQS FIFO và Reconciliation', details: ['MessageGroupId dùng order_code để tuần tự hóa event theo từng đơn mà vẫn xử lý song song các đơn khác.', 'Reconciler đọc order chưa terminal từ Watchlist, lấy snapshot mới theo lịch và dùng fencing lease để tránh xử lý trùng.', 'business_hash giúp bỏ qua payload không thay đổi; reconciliation bù webhook bị mất.'] },
+    { title: 'Processor và DynamoDB', details: ['Processor validate payload, chuẩn hóa status/timestamp, tính delivery_attempt/phase_rank, áp dụng state machine và ghi DynamoDB.', 'DynamoDB hỗ trợ point lookup theo pk = ORDER#<order_code>, sk = <created_date>; Watchlist và reconciliation state có access pattern riêng.', 'Record lỗi được đưa vào DLQ; Bronze metadata giữ raw URI và hash để truy vết.'] },
+    { title: 'Lakehouse, Athena và QuickSight', details: ['Luồng dữ liệu: Bronze events → bronze_staging.normalized_orders → MERGE order_events + MERGE orders → Gold delivery_kpis.', 'Athena v3 chạy trên AWS; Trino là local harness để kiểm tra SQL và Iceberg trước khi deploy.', 'QuickSight đọc delivery_kpis và orders_masked; không truy cập trực tiếp orders, Raw hoặc Bronze.'] }
   ],
   costs: {
     headers: ['Dịch vụ AWS', 'Quy cách & tải dự kiến', 'Chi phí / tháng (USD)'],
@@ -103,6 +89,48 @@ export const proposal = {
       ['Amazon QuickSight', '1 Author + Reader sessions', '~$29.00'],
       ['KMS, CloudWatch, Secrets Manager', 'Key rotation, log retention 14 ngày, budget alerts', '~$4.50'],
       ['Tổng cộng', 'Toàn bộ nền tảng End-to-End', '~$40.30 / tháng']
+    ]
+  },
+  costPrinciples: [
+    'Không triển khai NAT Gateway nếu workload không cần private egress.',
+    'Dùng Parquet, partition pruning và giới hạn bytes scanned.',
+    'Chuyển Raw sang Glacier sau 30 ngày; dùng DynamoDB On-demand cho tải biến động.',
+    'Bật budget alert và review CDK diff trước khi deploy.'
+  ],
+  timeline: {
+    headers: ['Giai đoạn', 'Nội dung', 'Kết quả'],
+    rows: [
+      ['Tuần 1', 'Local harness, Docker, LocalStack, MinIO, Trino', 'Môi trường phát triển local'],
+      ['Tuần 2', 'Webhook Receiver, SQS FIFO, Processor và state machine', 'Fast path hoạt động'],
+      ['Tuần 3', 'Bronze/Silver/Gold và Iceberg MERGE', 'Analytical lakehouse'],
+      ['Tuần 4', 'Athena, Step Functions, maintenance và BI', 'Orchestration và dashboard path'],
+      ['Tuần 5', 'Chaos test, reconciliation test, security review', 'Evidence và báo cáo nghiệm thu']
+    ]
+  },
+  teamDomains: [
+    ['Ingestion & Integration', 'Webhook, reconciliation, local harness và tích hợp hạ tầng.'],
+    ['Operational Serving', 'Processor, DynamoDB, state machine và DLQ routing.'],
+    ['Lakehouse & Analytics', 'Iceberg, Athena SQL, Gold KPI, orchestration và BI data path.'],
+    ['Security & Compliance', 'KMS, lifecycle, IAM boundary, masking, redaction và compliance evidence.'],
+    ['Quality & BI', 'Chaos testing, reconciliation validation, KPI verification và dashboard kit.']
+  ],
+  milestones: [
+    'Chốt data contract và state machine.',
+    'Dựng local environment và kết nối webhook → SQS FIFO → Processor.',
+    'Tạo Bronze staging/Iceberg tables, sau đó chạy Silver/Gold curation.',
+    'Tạo masked view và BI queries; bổ sung KMS, lifecycle, IAM và redaction controls.',
+    'Chạy local integration/chaos tests, review PR và chuẩn bị staging AWS.'
+  ],
+  risks: {
+    headers: ['Rủi ro', 'Tác động', 'Giảm thiểu'],
+    rows: [
+      ['Webhook bị mất', 'Thiếu event', 'Raw backup, reconciliation, Watchlist và replay.'],
+      ['Event sai thứ tự', 'Sai current state', 'FIFO, state machine và terminal immunity.'],
+      ['GHN thêm status mới', 'Không map được status', 'Gán unknown_state, monitor và không làm sập pipeline.'],
+      ['PII lộ cho BI hoặc hồi sinh sau redaction', 'Vi phạm privacy / yêu cầu xóa', 'Masked view, Gold không PII, IAM boundary, PII scan và is_redacted fence.'],
+      ['Athena scan lớn hoặc cần đọc Raw trên Glacier', 'Chi phí tăng hoặc replay chậm', 'Partition pruning, bytes-scanned cutoff và restore object theo runbook.'],
+      ['Iceberg commit xung đột', 'Curation lỗi', 'Tách lịch MERGE và maintenance bằng Step Functions.'],
+      ['Thay đổi cross-module gây regression hoặc docs lệch code', 'Ảnh hưởng module/triển khai', 'PR review, contract test, full suite, ADR, synth và đồng bộ runbook.']
     ]
   },
   references: [

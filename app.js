@@ -1,10 +1,10 @@
 import { worklog } from './data.js';
-import { proposal } from './proposal.js?v=2';
-import { workshop } from './workshop.js';
+import { proposal } from './proposal.js?v=3';
+import { workshop } from './workshop.js?v=3';
 import { getLanguage, setLanguage, translate } from './i18n.js?v=2';
 import { worklogForLanguage } from './worklog.en.js';
-import { proposalForLanguage } from './proposal.en.js';
-import { workshopForLanguage } from './workshop.en.js';
+import { proposalForLanguage } from './proposal.en.js?v=2';
+import { workshopForLanguage } from './workshop.en.js?v=3';
 
 const app = document.querySelector('#app');
 const currentWorklog = () => worklogForLanguage(getLanguage());
@@ -12,6 +12,22 @@ const state = { section: 'overview', filteredDays: currentWorklog().days, view: 
 const NAV_ITEMS = [...document.querySelectorAll('.nav-item')];
 const esc = (value='') => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
 const safeUrl = (value='') => /^https?:\/\//i.test(value) ? esc(value) : '#';
+const WORKSHOP_GUIDE_PATH = new URL('./assets/workshop/ghn-lakehouse-workshop-detailed.md?v=3', import.meta.url);
+const WORKSHOP_GUIDE_MENU = [
+  { id: 'guide-1', vi: '1. Bắt đầu với Workshop', en: '1. Getting Started with the Workshop' },
+  { id: 'guide-2', vi: '2. Bài toán nghiệp vụ và Data Contract', en: '2. Business Problem and Data Contract' },
+  { id: 'guide-3', vi: '3. Ingestion Layer', en: '3. Ingestion Layer' },
+  { id: 'guide-4', vi: '4. Fast-Path Operational Serving', en: '4. Fast-Path Operational Serving' },
+  { id: 'guide-5', vi: '5. Analytical Lakehouse', en: '5. Analytical Lakehouse' },
+  { id: 'guide-6', vi: '6. BI và Masking', en: '6. BI and Masking' },
+  { id: 'guide-7', vi: '7. Security, Privacy và Governance', en: '7. Security, Privacy and Governance' },
+  { id: 'guide-8', vi: '8. Orchestration và vận hành', en: '8. Orchestration and Operations' },
+  { id: 'guide-9', vi: '9. Kế hoạch triển khai Workshop', en: '9. Workshop Implementation Plan' },
+  { id: '5.9', vi: '10. Kiểm thử', en: '10. Testing' },
+  { id: '5.10', vi: '11. Chi phí', en: '11. Costs' },
+  { id: '5.11', vi: '12. Dọn dẹp', en: '12. Cleanup' }
+];
+const workshopGuide = { status: 'idle', chapters: {}, error: null };
 const statusLabel = s => translate(`daily.status.${s==='in-progress'?'inProgress':s==='completed'?'completed':'planned'}`);
 // Ngày học bắt đầu từ 05/10/2026 (Thứ 2), 5 ngày mỗi tuần, cuối tuần nghỉ.
 const LEARNING_DATES = (() => {
@@ -28,7 +44,7 @@ const pad2 = n => String(n).padStart(2, '0');
 function dateForDay(id){const d=LEARNING_DATES[id-1];return d?`${pad2(d.getDate())}/${pad2(d.getMonth()+1)}/${d.getFullYear()}`:''}
 function weekdayForDay(id){const d=LEARNING_DATES[id-1];return d?translate(`weekday.${WEEKDAY_KEYS[d.getDay()]}`):''}
 const weekOf = id => currentWorklog().weeks.find(w => w.id === id);
-function render(){ document.documentElement.lang=getLanguage(); document.querySelectorAll('[data-i18n]').forEach(element=>element.textContent=translate(element.dataset.i18n)); document.querySelectorAll('[data-i18n-aria-label]').forEach(element=>element.setAttribute('aria-label',translate(element.dataset.i18nAriaLabel))); document.querySelectorAll('[data-i18n-title]').forEach(element=>element.setAttribute('title',translate(element.dataset.i18nTitle))); document.querySelectorAll('[data-language]').forEach(button=>{const active=button.dataset.language===getLanguage();button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active))}); app.innerHTML = state.detailId ? detailTemplate(state.detailId) : pageTemplate(state.section); NAV_ITEMS.forEach(item=>item.classList.toggle('active', item.dataset.section===state.section)); document.querySelector('#daily-log-nav-group')?.classList.toggle('expanded',state.menuOpen); document.querySelector('#daily-log-nav-group .nav-parent')?.setAttribute('aria-expanded',String(state.menuOpen)); document.querySelector('#event-nav-group')?.classList.toggle('expanded',state.eventMenuOpen); document.querySelector('#event-nav-group .nav-parent')?.setAttribute('aria-expanded',String(state.eventMenuOpen)); document.querySelector('#workshop-nav-group')?.classList.toggle('expanded',state.workshopMenuOpen); document.querySelector('#workshop-nav-group .nav-parent')?.setAttribute('aria-expanded',String(state.workshopMenuOpen)); document.querySelectorAll('[data-event-id]').forEach(item=>item.classList.toggle('active',state.section==='event'&&Number(item.dataset.eventId)===state.eventId)); document.querySelectorAll('[data-workshop-chapter]').forEach(item=>item.classList.toggle('active',item.dataset.workshopChapter===state.workshopChapter)); document.querySelectorAll('.nav-plus').forEach(item=>item.replaceChildren(document.createTextNode(item.closest('#workshop-nav-group')?(state.workshopMenuOpen?'－':'＋'):item.closest('#event-nav-group')?(state.eventMenuOpen?'－':'＋'):(state.menuOpen?'－':'＋')))); bind(); window.scrollTo({top:0,behavior:'smooth'}); }
+function render(){ document.documentElement.lang=getLanguage(); document.querySelectorAll('[data-i18n]').forEach(element=>element.textContent=translate(element.dataset.i18n)); document.querySelectorAll('[data-i18n-aria-label]').forEach(element=>element.setAttribute('aria-label',translate(element.dataset.i18nAriaLabel))); document.querySelectorAll('[data-i18n-title]').forEach(element=>element.setAttribute('title',translate(element.dataset.i18nTitle))); document.querySelectorAll('[data-language]').forEach(button=>{const active=button.dataset.language===getLanguage();button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active))}); const workshopSubmenu=document.querySelector('#workshop-submenu'); if(workshopSubmenu) workshopSubmenu.innerHTML=WORKSHOP_GUIDE_MENU.map(item=>`<button class="week-menu-item" data-workshop-chapter="${item.id}">${esc(item[getLanguage()])}</button>`).join(''); app.innerHTML = state.detailId ? detailTemplate(state.detailId) : pageTemplate(state.section); NAV_ITEMS.forEach(item=>item.classList.toggle('active', item.dataset.section===state.section)); document.querySelector('#daily-log-nav-group')?.classList.toggle('expanded',state.menuOpen); document.querySelector('#daily-log-nav-group .nav-parent')?.setAttribute('aria-expanded',String(state.menuOpen)); document.querySelector('#event-nav-group')?.classList.toggle('expanded',state.eventMenuOpen); document.querySelector('#event-nav-group .nav-parent')?.setAttribute('aria-expanded',String(state.eventMenuOpen)); document.querySelector('#workshop-nav-group')?.classList.toggle('expanded',state.workshopMenuOpen); document.querySelector('#workshop-nav-group .nav-parent')?.setAttribute('aria-expanded',String(state.workshopMenuOpen)); document.querySelectorAll('[data-event-id]').forEach(item=>item.classList.toggle('active',state.section==='event'&&Number(item.dataset.eventId)===state.eventId)); document.querySelectorAll('[data-workshop-chapter]').forEach(item=>item.classList.toggle('active',item.dataset.workshopChapter===state.workshopChapter)); document.querySelectorAll('.nav-plus').forEach(item=>item.replaceChildren(document.createTextNode(item.closest('#workshop-nav-group')?(state.workshopMenuOpen?'－':'＋'):item.closest('#event-nav-group')?(state.eventMenuOpen?'－':'＋'):(state.menuOpen?'－':'＋')))); bind(); window.scrollTo({top:0,behavior:'smooth'}); }
 function pageTemplate(section){
   if(section==='overview') return overviewTemplate();
   if(section==='daily-log') return dailyTemplate();
@@ -532,24 +548,20 @@ function proposalTemplate(){
   const p=proposalForLanguage(getLanguage());
   const table=(headers,rows)=>`<div class="proposal-table-wrap"><table class="proposal-table"><thead><tr>${headers.map(header=>`<th>${esc(header)}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(cell=>`<td>${esc(cell)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   const list=items=>`<ul>${items.map(item=>`<li>${esc(item)}</li>`).join('')}</ul>`;
-  if(getLanguage()==='en') return pageHeader('Team proposal',p.title,p.vietnameseTitle)+
-    `<article class="proposal-report"><div class="proposal-attribution"><div class="proposal-member"><span>Team member</span><strong>${esc(p.teamMember.name)}</strong><span>${esc(p.teamMember.role)}</span></div><div class="proposal-proposer"><span>Proposal proposer</span><strong>${esc(p.proposedBy.name)}</strong><span>${esc(p.proposedBy.role)}</span></div></div><div class="proposal-meta">${p.metadata.map(item=>`<div><span>${esc(item.label)}</span><strong>${item.url?`<a href="${safeUrl(item.url)}" target="_blank" rel="noopener">${esc(item.value)} ↗</a>`:esc(item.value)}</strong></div>`).join('')}</div>
-    <section class="proposal-section"><h2>1. Executive Summary</h2><p>${esc(p.summary.description)}</p>${table(p.summary.headers,p.summary.rows)}<h3>Three core architecture decisions</h3><ol>${p.summary.decisions.map(item=>`<li>${esc(item)}</li>`).join('')}</ol><p class="proposal-cost">${esc(p.summary.cost)}</p></section>
-    <section class="proposal-section"><h2>2. Context and Problem</h2><p>${esc(p.context.description)}</p>${list(p.context.points)}</section>
-    <section class="proposal-section"><h2>3. Goals and Scope</h2><h3>Goals</h3>${list(p.goals)}<h3>Out of scope</h3>${list(p.outOfScope)}</section>
-    <section class="proposal-section"><h2>4. Overall Architecture (5 Modules)</h2><div class="proposal-figures">${p.figures.map(figure=>`<figure><img src="${esc(figure.src)}" alt="${esc(figure.alt)}" loading="lazy"><figcaption>${esc(figure.caption)}${figure.downloadUrl?`<br><a href="${safeUrl(figure.downloadUrl)}" target="_blank" rel="noopener">${esc(figure.downloadLabel)} ↗</a>`:''}</figcaption></figure>`).join('')}</div><h3>Data layers and source of truth</h3>${table(p.architecture.headers,p.architecture.rows)}</section>
-    <section class="proposal-section"><h2>5. Core Design: Two-Level State Machine &amp; Lakehouse (Member 3 responsibility)</h2><p>The clock-skew and stale-event precedence rules are applied consistently across DynamoDB (ddb_writer.py) and Apache Iceberg (sql/03_merge_orders.sql):</p><pre><code>${esc(p.stateMachine.precedence)}</code></pre>${list(p.stateMachine.points)}</section>
-    <section class="proposal-section"><h2>6. Security, Testing &amp; Cost Estimate</h2><h3>Security and compliance with Law 91/2025/QH15</h3>${list(p.security)}<h3>Automated tests</h3>${list(p.tests)}<h3>Estimated monthly cost</h3>${table(p.costs.headers,p.costs.rows)}</section>
-    <section class="proposal-section proposal-references"><h2>References</h2><ul>${p.references.map(reference=>`<li><a href="${safeUrl(reference.url)}" target="_blank" rel="noopener">${esc(reference.label)} ↗</a></li>`).join('')}</ul><a href="${safeUrl(p.sourceUrl)}" target="_blank" rel="noopener">Open source Proposal ↗</a></section></article>`;
-  return pageHeader('Đề tài nhóm',proposal.title,proposal.vietnameseTitle)+
-    `<article class="proposal-report"><div class="proposal-attribution"><div class="proposal-member"><span>Thành viên nhóm</span><strong>${esc(proposal.teamMember.name)}</strong><span>${esc(proposal.teamMember.role)}</span></div><div class="proposal-proposer"><span>Người đề xuất đề tài</span><strong>${esc(proposal.proposedBy.name)}</strong><span>${esc(proposal.proposedBy.role)}</span></div></div><div class="proposal-meta">${proposal.metadata.map(item=>`<div><span>${esc(item.label)}</span><strong>${item.url?`<a href="${safeUrl(item.url)}" target="_blank" rel="noopener">${esc(item.value)} ↗</a>`:esc(item.value)}</strong></div>`).join('')}</div>
-    <section class="proposal-section"><h2>1. Tóm Tắt Điều Hành (Executive Summary)</h2><p>${esc(proposal.summary.description)}</p>${table(proposal.summary.headers,proposal.summary.rows)}<h3>Ba quyết định kiến trúc cốt lõi</h3><ol>${proposal.summary.decisions.map(item=>`<li>${esc(item)}</li>`).join('')}</ol><p class="proposal-cost">${esc(proposal.summary.cost)}</p></section>
-    <section class="proposal-section"><h2>2. Bối Cảnh &amp; Vấn Đề Cần Giải Quyết</h2><p>${esc(proposal.context.description)}</p>${list(proposal.context.points)}</section>
-    <section class="proposal-section"><h2>3. Mục Tiêu &amp; Phạm Vi</h2><h3>Mục tiêu</h3>${list(proposal.goals)}<h3>Ngoài phạm vi (Out-of-Scope)</h3>${list(proposal.outOfScope)}</section>
-    <section class="proposal-section"><h2>4. Kiến Trúc Tổng Thể (5 Modules)</h2><div class="proposal-figures">${proposal.figures.map(figure=>`<figure><img src="${esc(figure.src)}" alt="${esc(figure.alt)}" loading="lazy"><figcaption>${esc(figure.caption)}${figure.downloadUrl?`<br><a href="${safeUrl(figure.downloadUrl)}" target="_blank" rel="noopener">${esc(figure.downloadLabel)} ↗</a>`:''}</figcaption></figure>`).join('')}</div><h3>Tầng dữ liệu &amp; Nguồn sự thật (Single Source of Truth)</h3>${table(proposal.architecture.headers,proposal.architecture.rows)}</section>
-    <section class="proposal-section"><h2>5. Thiết Kế Cốt Lõi: Two-Level State Machine &amp; Lakehouse (Phần Phụ Trách Member 3)</h2><p>Thứ tự ưu tiên chống lệch đồng hồ (clock skew) và chống event cũ ghi đè được áp dụng đồng nhất trên cả DynamoDB (ddb_writer.py) và Apache Iceberg (sql/03_merge_orders.sql):</p><pre><code>${esc(proposal.stateMachine.precedence)}</code></pre>${list(proposal.stateMachine.points)}</section>
-    <section class="proposal-section"><h2>6. Bảo Mật, Kiểm Thử &amp; Ước Tính Chi Phí</h2><h3>Bảo mật &amp; Tuân thủ Luật 91/2025/QH15</h3>${list(proposal.security)}<h3>Kiểm thử tự động</h3>${list(proposal.tests)}<h3>Ước tính chi phí hàng tháng</h3>${table(proposal.costs.headers,proposal.costs.rows)}</section>
-    <section class="proposal-section proposal-references"><h2>References</h2><ul>${proposal.references.map(reference=>`<li><a href="${safeUrl(reference.url)}" target="_blank" rel="noopener">${esc(reference.label)} ↗</a></li>`).join('')}</ul><a href="${safeUrl(proposal.sourceUrl)}" target="_blank" rel="noopener">Xem Proposal nguồn ↗</a></section></article>`;
+  const headings=getLanguage()==='en'
+    ?{proposal:'Team proposal',summary:'1. Project overview and solution',context:'2. Context and problems',goals:'3. Goals and scope',architecture:'4. Overall solution architecture',layers:'Data layers',components:'Core components',timeline:'5. Implementation plan and timeline',domains:'Team domains',milestones:'Key milestones',costs:'6. Budget and cost estimate',principles:'Cost-control principles',risks:'7. Risks and mitigations',references:'References',included:'In scope',excluded:'Out of scope',goalsLabel:'Goals',decisions:'Architecture principles',cost:'Estimated monthly platform cost'}
+    :{proposal:'Đề tài nhóm',summary:'1. Tổng quan bài toán và giải pháp',context:'2. Bối cảnh và vấn đề cần giải quyết',goals:'3. Mục tiêu và phạm vi',architecture:'4. Kiến trúc giải pháp tổng thể',layers:'Các lớp dữ liệu',components:'Các thành phần chính',timeline:'5. Kế hoạch và Timeline thực hiện',domains:'Phân công theo domain',milestones:'Các mốc triển khai chính',costs:'6. Dự toán ngân sách và chi phí',principles:'Nguyên tắc kiểm soát chi phí',risks:'7. Rủi ro và phương án giảm thiểu',references:'Tài liệu tham khảo',included:'Trong phạm vi',excluded:'Ngoài phạm vi',goalsLabel:'Mục tiêu',decisions:'Các nguyên tắc kiến trúc',cost:'Chi phí ước tính toàn hệ thống'};
+  const locale=getLanguage()==='en';
+  return pageHeader(headings.proposal,p.title,p.vietnameseTitle)+
+    `<article class="proposal-report"><div class="proposal-meta">${p.metadata.map(item=>`<div><span>${esc(item.label)}</span><strong>${item.url?`<a href="${safeUrl(item.url)}" target="_blank" rel="noopener">${esc(item.value)} ↗</a>`:esc(item.value)}</strong></div>`).join('')}</div>
+    <section class="proposal-section"><h2>${headings.summary}</h2><p>${esc(p.summary.description)}</p>${table(p.summary.headers,p.summary.rows)}<h3>${headings.decisions}</h3><ol>${p.summary.decisions.map(item=>`<li>${esc(item)}</li>`).join('')}</ol></section>
+    <section class="proposal-section"><h2>${headings.context}</h2><p>${esc(p.context.description)}</p>${list(p.context.points)}</section>
+    <section class="proposal-section"><h2>${headings.goals}</h2><h3>${headings.goalsLabel}</h3>${list(p.goals)}<h3>${headings.included}</h3>${list(p.inScope)}<h3>${headings.excluded}</h3>${list(p.outOfScope)}</section>
+    <section class="proposal-section"><h2>${headings.architecture}</h2><div class="proposal-figures">${p.figures.map(figure=>`<figure><img src="${esc(figure.src)}" alt="${esc(figure.alt)}" loading="lazy"><figcaption>${esc(figure.caption)}${figure.downloadUrl?`<br><a href="${safeUrl(figure.downloadUrl)}" target="_blank" rel="noopener">${esc(figure.downloadLabel)} ↗</a>`:''}</figcaption></figure>`).join('')}</div><h3>${headings.layers}</h3>${table(p.architecture.headers,p.architecture.rows)}<h3>${headings.components}</h3>${p.components.map(component=>`<h4>${esc(component.title)}</h4>${list(component.details)}`).join('')}</section>
+    <section class="proposal-section"><h2>${headings.timeline}</h2>${table(p.timeline.headers,p.timeline.rows)}<h3>${headings.domains}</h3>${table(locale?['Domain','Project-wide responsibility']:['Domain','Phạm vi trách nhiệm dự án'],p.teamDomains)}<h3>${headings.milestones}</h3>${list(p.milestones)}</section>
+    <section class="proposal-section"><h2>${headings.costs}</h2>${table(p.costs.headers,p.costs.rows)}<p class="proposal-cost">${esc(p.summary.cost)}</p><h3>${headings.principles}</h3>${list(p.costPrinciples)}</section>
+    <section class="proposal-section"><h2>${headings.risks}</h2>${table(p.risks.headers,p.risks.rows)}</section>
+    <section class="proposal-section proposal-references"><h2>${headings.references}</h2><ul>${p.references.map(reference=>`<li><a href="${safeUrl(reference.url)}" target="_blank" rel="noopener">${esc(reference.label)} ↗</a></li>`).join('')}</ul><a href="${safeUrl(p.sourceUrl)}" target="_blank" rel="noopener">${locale?'Open source Proposal ↗':'Mở Proposal nguồn ↗'}</a></section></article>`;
 }
 function workshopTable(headers,rows){return `<div class="workshop-table-wrap"><table class="workshop-table"><thead><tr>${headers.map(header=>`<th>${esc(header)}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(cell=>`<td>${esc(cell)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`}
 function workshopList(block){
@@ -568,32 +580,260 @@ function workshopBlockTemplate(block){
   if(block.type==='image') return `<figure class="workshop-figure"><img src="${esc(block.src)}" alt="${esc(block.alt)}" loading="lazy"><figcaption>${esc(block.caption)}${block.links?block.links.map(link=>`<br><a href="${safeUrl(link.url)}" target="_blank" rel="noopener">${esc(link.label)} ↗</a>`).join(''):''}</figcaption></figure>`;
   throw new Error(`Unknown workshop content block: ${block.type}`);
 }
+function loadWorkshopGuide(){
+  if(workshopGuide.status!=='idle') return;
+  workshopGuide.status='loading';
+  fetch(WORKSHOP_GUIDE_PATH)
+    .then(response=>{
+      if(!response.ok) throw new Error(`Workshop guide request failed: ${response.status} ${response.statusText}`);
+      return response.text();
+    })
+    .then(markdown=>{
+      workshopGuide.chapters=parseWorkshopGuide(markdown);
+      workshopGuide.status='ready';
+      if(state.section==='workshop'&&state.workshopChapter?.startsWith('guide-')) render();
+    })
+    .catch(error=>{
+      workshopGuide.error=error;
+      workshopGuide.status='error';
+      console.error('Unable to load the Workshop guide.',error);
+      if(state.section==='workshop'&&state.workshopChapter?.startsWith('guide-')) render();
+    });
+}
+function parseWorkshopGuide(markdown){
+  const headings=[...markdown.matchAll(/^#\s+(\d+)\.\s+(.+)$/gm)];
+  const chapters={};
+  for(let index=0;index<headings.length;index++){
+    const heading=headings[index];
+    const number=Number(heading[1]);
+    if(number<1||number>9) continue;
+    const start=heading.index+heading[0].length;
+    const end=headings[index+1]?.index??markdown.length;
+    chapters[number]={title:heading[2].trim(),content:markdown.slice(start,end).trim()};
+  }
+  const missing=Array.from({length:9},(_,index)=>index+1).filter(number=>!chapters[number]);
+  if(missing.length) throw new Error(`Workshop guide is missing section(s): ${missing.join(', ')}`);
+  return chapters;
+}
+function renderWorkshopInline(value){
+  const tokens=[];
+  const preserve=html=>{
+    const token=`WORKSHOP_TOKEN_${tokens.length}_END`;
+    tokens.push(html);
+    return token;
+  };
+  let text=String(value)
+    .replace(/`([^`]+)`/g,(_,code)=>preserve(`<code>${esc(code)}</code>`))
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g,(_,label,url)=>{
+      const href=safeUrl(url);
+      return href==='#'?esc(label):preserve(`<a href="${href}" target="_blank" rel="noopener">${esc(label)}</a>`);
+    });
+  text=esc(text)
+    .replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>')
+    .replace(/\*([^*]+)\*/g,'<em>$1</em>');
+  return text.replace(/WORKSHOP_TOKEN_(\d+)_END/g,(_,index)=>tokens[Number(index)]??'');
+}
+function renderMermaidFlowchart(source){
+  const lines=source.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+  const direction=lines.shift()?.match(/^flowchart\s+(TD|TB|LR)$/i)?.[1].toUpperCase();
+  if(!direction) throw new Error('Unsupported Mermaid flowchart direction.');
+  const nodes=new Map();
+  const edges=[];
+  const parseNode=expression=>{
+    const match=expression.trim().match(/^([A-Za-z][A-Za-z0-9_]*)(?:\["([^"]+)"\])?$/);
+    if(!match) throw new Error(`Unsupported Mermaid flowchart node: ${expression}`);
+    const id=match[1];
+    const label=match[2]??id;
+    if(match[2]&&nodes.has(id)&&nodes.get(id)!==label) throw new Error(`Conflicting Mermaid node label: ${id}`);
+    if(!nodes.has(id)||match[2]) nodes.set(id,label);
+    return id;
+  };
+  for(const line of lines){
+    const parts=line.split(/\s*-->\s*/);
+    if(parts.length<2) throw new Error(`Unsupported Mermaid flowchart edge: ${line}`);
+    const ids=parts.map(parseNode);
+    for(let index=0;index<ids.length-1;index++) edges.push([ids[index],ids[index+1]]);
+  }
+  const targets=new Set(edges.map(([,target])=>target));
+  const roots=[...nodes.keys()].filter(id=>!targets.has(id));
+  if(roots.length!==1) throw new Error('Mermaid flowchart must have exactly one root node.');
+  const childrenById=new Map([...nodes.keys()].map(id=>[id,[]]));
+  const parentById=new Map();
+  for(const [parent,child] of edges){
+    if(parentById.has(child)&&parentById.get(child)!==parent) throw new Error(`Mermaid flowchart node has multiple parents: ${child}`);
+    parentById.set(child,parent);
+    const children=childrenById.get(parent);
+    if(!children.includes(child)) children.push(child);
+  }
+  const isLinear=direction==='LR'&&[...childrenById.values()].every(children=>children.length<=1);
+  if(isLinear){
+    const chain=[];
+    let current=roots[0];
+    while(current&&!chain.includes(current)){
+      chain.push(current);
+      current=childrenById.get(current)[0];
+    }
+    if(chain.length!==nodes.size) throw new Error('Mermaid flowchart contains disconnected nodes.');
+    const steps=chain.map(id=>`<li class="workshop-flow-node">${renderWorkshopInline(nodes.get(id))}</li>`).join('');
+    return `<div class="workshop-flowchart-wrap" role="group" aria-label="Mermaid flowchart"><ol class="workshop-flowchart-row">${steps}</ol></div>`;
+  }
+  const visited=new Set();
+  const renderNode=(id,path=new Set())=>{
+    if(path.has(id)) throw new Error(`Cycle in Mermaid flowchart at node: ${id}`);
+    visited.add(id);
+    const nextPath=new Set(path).add(id);
+    const children=childrenById.get(id);
+    const childClasses=children.length>1?'workshop-flowchart-children is-branching':'workshop-flowchart-children';
+    const childList=children.length?`<ul class="${childClasses}" style="--flow-count:${children.length}">${children.map(child=>renderNode(child,nextPath)).join('')}</ul>`:'';
+    return `<li><div class="workshop-flow-node">${renderWorkshopInline(nodes.get(id))}</div>${childList}</li>`;
+  };
+  const tree=renderNode(roots[0]);
+  if(visited.size!==nodes.size) throw new Error('Mermaid flowchart contains disconnected nodes.');
+  return `<div class="workshop-flowchart-wrap" role="group" aria-label="Mermaid flowchart"><ul class="workshop-flowchart flowchart-td">${tree}</ul></div>`;
+}
+function renderWorkshopMarkdown(markdown){
+  const lines=markdown.split(/\r?\n/);
+  const output=[];
+  let paragraph=[];
+  let listType=null;
+  let listStart=1;
+  let listItems=[];
+  let quoteLines=[];
+  let inCode=false;
+  let codeLanguage='';
+  let codeLines=[];
+  const flushParagraph=()=>{
+    if(paragraph.length) output.push(`<p>${renderWorkshopInline(paragraph.join(' '))}</p>`);
+    paragraph=[];
+  };
+  const flushList=()=>{
+    if(!listType) return;
+    const start=listType==='ol'&&listStart!==1?` start="${listStart}"`:'';
+    output.push(`<${listType}${start}>${listItems.map(item=>`<li>${renderWorkshopInline(item)}</li>`).join('')}</${listType}>`);
+    listType=null;
+    listItems=[];
+    listStart=1;
+  };
+  const flushQuote=()=>{
+    if(quoteLines.length) output.push(`<blockquote>${quoteLines.map(line=>`<p>${renderWorkshopInline(line)}</p>`).join('')}</blockquote>`);
+    quoteLines=[];
+  };
+  const flushBlocks=()=>{
+    flushParagraph();
+    flushList();
+    flushQuote();
+  };
+  const parseTableRow=line=>line.trim().replace(/^\||\|$/g,'').split('|').map(cell=>cell.trim());
+  const isTableDivider=line=>parseTableRow(line).length>0&&parseTableRow(line).every(cell=>/^:?-{3,}:?$/.test(cell));
+  for(let index=0;index<lines.length;index++){
+    const line=lines[index];
+    if(inCode){
+      if(/^```/.test(line)){
+        output.push(codeLanguage==='mermaid'?renderMermaidFlowchart(codeLines.join('\n')):`<pre><code>${esc(codeLines.join('\n'))}</code></pre>`);
+        inCode=false;
+        codeLanguage='';
+        codeLines=[];
+      }else codeLines.push(line);
+      continue;
+    }
+    if(/^```/.test(line)){
+      flushBlocks();
+      inCode=true;
+      codeLanguage=line.match(/^```([a-z0-9_-]*)/i)?.[1].toLowerCase()??'';
+      continue;
+    }
+    if(!line.trim()){
+      flushBlocks();
+      continue;
+    }
+    const heading=line.match(/^(#{1,6})\s+(.+)$/);
+    if(heading){
+      flushBlocks();
+      const level=heading[1].length;
+      output.push(`<h${level}>${renderWorkshopInline(heading[2])}</h${level}>`);
+      continue;
+    }
+    if(line.startsWith('>')){
+      flushParagraph();
+      flushList();
+      quoteLines.push(line.replace(/^>\s?/,''));
+      continue;
+    }
+    const cells=parseTableRow(line);
+    if(line.trim().startsWith('|')&&isTableDivider(lines[index+1]||'')){
+      flushBlocks();
+      const rows=[cells];
+      index+=2;
+      while(index<lines.length&&lines[index].trim().startsWith('|')){
+        rows.push(parseTableRow(lines[index]));
+        index++;
+      }
+      index--;
+      const [headers,...body]=rows;
+      output.push(`<div class="workshop-table-wrap"><table class="workshop-table"><thead><tr>${headers.map(cell=>`<th scope="col">${renderWorkshopInline(cell)}</th>`).join('')}</tr></thead><tbody>${body.map(row=>`<tr>${headers.map((_,cellIndex)=>`<td>${renderWorkshopInline(row[cellIndex]??'')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+      continue;
+    }
+    if(/^([-*_]\s*){3,}$/.test(line.trim())){
+      flushBlocks();
+      output.push('<hr>');
+      continue;
+    }
+    const listItem=line.match(/^\s*([-*+]|\d+[.)])\s+(.*)$/);
+    if(listItem){
+      flushParagraph();
+      flushQuote();
+      const type=/^\d/.test(listItem[1])?'ol':'ul';
+      if(type!==listType){
+        flushList();
+        listType=type;
+        listStart=type==='ol'?Number.parseInt(listItem[1],10)||1:1;
+      }
+      listItems.push(listItem[2]);
+      continue;
+    }
+    flushList();
+    flushQuote();
+    paragraph.push(line.trim());
+  }
+  if(inCode) output.push(codeLanguage==='mermaid'?renderMermaidFlowchart(codeLines.join('\n')):`<pre><code>${esc(codeLines.join('\n'))}</code></pre>`);
+  flushBlocks();
+  return output.join('\n');
+}
 function workshopOverviewTemplate(){
+  loadWorkshopGuide();
   const w=workshopForLanguage(getLanguage());
-  if(getLanguage()==='en') return pageHeader('GHN Logistics Workshop','Workshop: GHN Logistics Analytics Platform','Data Lakehouse & Apache Iceberg')+
-    `<article class="workshop-report"><div class="workshop-meta">${w.metadata.map(item=>`<div><span>${esc(item.label)}</span><strong>${item.url?`<a href="${safeUrl(item.url)}" target="_blank" rel="noopener">${esc(item.value)} ↗</a>`:esc(item.value)}</strong></div>`).join('')}</div>
-    <section class="workshop-section"><h2>5-Module Architecture Overview</h2>${workshopTable(w.modules.headers,w.modules.rows)}</section>
-    <section class="workshop-section"><h2>11 Practical Workshop Chapters</h2><div class="workshop-chapter-list">${w.chapters.map(chapter=>`<button class="workshop-chapter-card" data-workshop-chapter="${esc(chapter.id)}"><strong>${esc(chapter.id)}. ${esc(chapter.title)}</strong><span>${esc(chapter.description)}</span></button>`).join('')}</div></section>
-    <section class="workshop-section"><h2>Data Flow &amp; Detailed Architecture</h2><div class="workshop-figures">${w.figures.map(figure=>`<figure class="workshop-figure"><img src="${esc(figure.src)}" alt="${esc(figure.alt)}" loading="lazy"><figcaption>${esc(figure.caption)}${figure.links?figure.links.map(link=>`<br><a href="${safeUrl(link.url)}" target="_blank" rel="noopener">${esc(link.label)} ↗</a>`).join(''):''}</figcaption></figure>`).join('')}</div></section>
-    <a href="${safeUrl(w.sourceUrl)}" target="_blank" rel="noopener">Open source Workshop ↗</a></article>`;
-  return pageHeader('Workshop GHN Logistics','Workshop: GHN Logistics Analytics Platform','Data Lakehouse & Apache Iceberg')+
-    `<article class="workshop-report"><div class="workshop-meta">${w.metadata.map(item=>`<div><span>${esc(item.label)}</span><strong>${item.url?`<a href="${safeUrl(item.url)}" target="_blank" rel="noopener">${esc(item.value)} ↗</a>`:esc(item.value)}</strong></div>`).join('')}</div>
-    <section class="workshop-section"><h2>Tổng Quan Kiến Trúc 5 Modules</h2>${workshopTable(w.modules.headers,w.modules.rows)}</section>
-    <section class="workshop-section"><h2>Nội Dung 11 Chương Hướng Dẫn Thực Hành</h2><div class="workshop-chapter-list">${w.chapters.map(chapter=>`<button class="workshop-chapter-card" data-workshop-chapter="${esc(chapter.id)}"><strong>${esc(chapter.id)}. ${esc(chapter.title)}</strong><span>${esc(chapter.description)}</span></button>`).join('')}</div></section>
-    <section class="workshop-section"><h2>Luồng Dữ Liệu &amp; Kiến Trúc Chi Tiết</h2><div class="workshop-figures">${w.figures.map(figure=>`<figure class="workshop-figure"><img src="${esc(figure.src)}" alt="${esc(figure.alt)}" loading="lazy"><figcaption>${esc(figure.caption)}${figure.links?figure.links.map(link=>`<br><a href="${safeUrl(link.url)}" target="_blank" rel="noopener">${esc(link.label)} ↗</a>`).join(''):''}</figcaption></figure>`).join('')}</div></section>
-    <a href="${safeUrl(w.sourceUrl)}" target="_blank" rel="noopener">Mở Workshop nguồn ↗</a></article>`;
+  const english=getLanguage()==='en';
+  const figure=w.figures[0];
+  const menu=WORKSHOP_GUIDE_MENU.map(item=>`<button class="workshop-chapter-card" data-workshop-chapter="${item.id}"><strong>${esc(item[getLanguage()])}</strong></button>`).join('');
+  return pageHeader(english?'GHN Logistics Workshop':'Workshop GHN Logistics',w.title,english?'A project-wide guide to the GHN logistics analytics platform.':'Hướng dẫn tổng thể về nền tảng phân tích logistics GHN.')+
+    `<article class="workshop-report"><section class="workshop-section"><h2>${english?'Workshop guide':'Nội dung Workshop'}</h2><p>${english?'Follow the project end to end, from business requirements and ingestion through operational serving, the lakehouse, security and deployment. The final three sections cover testing, costs and cleanup.':'Đi theo toàn bộ project, từ yêu cầu nghiệp vụ và ingestion đến operational serving, lakehouse, bảo mật và triển khai. Ba mục cuối dành cho kiểm thử, chi phí và dọn dẹp.'}</p><div class="workshop-figures"><figure class="workshop-figure"><img src="${esc(figure.src)}" alt="${esc(figure.alt)}" loading="lazy"><figcaption>${esc(figure.caption)}</figcaption></figure></div></section><section class="workshop-section"><h2>${english?'Workshop sections':'Các mục Workshop'}</h2><div class="workshop-chapter-list">${menu}</div>${english?'<p class="workshop-note">Sections 1–9 use the supplied Vietnamese guide; the menu and navigation are localized, while the source text remains in Vietnamese.</p>':''}</section></article>`;
 }
 function workshopTemplate(chapterId){
   if(!chapterId) return workshopOverviewTemplate();
+  const menuItem=WORKSHOP_GUIDE_MENU.find(item=>item.id===chapterId);
+  if(!menuItem) throw new Error(`Unknown workshop chapter: ${chapterId}`);
+  const english=getLanguage()==='en';
+  if(chapterId.startsWith('guide-')){
+    loadWorkshopGuide();
+    if(workshopGuide.status==='error') return `<button class="detail-back" data-workshop-overview>${english?'← Workshop overview':'← Tổng quan Workshop'}</button>${pageHeader(english?'Workshop guide':'Hướng dẫn Workshop',esc(menuItem[getLanguage()]),'')}<div class="workshop-note" role="alert">${english?'Unable to load the Workshop guide.':'Không thể tải tài liệu Workshop.'} ${esc(workshopGuide.error?.message||'')}</div>`;
+    if(workshopGuide.status!=='ready') return `<button class="detail-back" data-workshop-overview>${english?'← Workshop overview':'← Tổng quan Workshop'}</button>${pageHeader(english?'Workshop guide':'Hướng dẫn Workshop',esc(menuItem[getLanguage()]),'')}<p role="status">${english?'Loading Workshop content…':'Đang tải nội dung Workshop…'}</p>`;
+    const number=Number(chapterId.slice('guide-'.length));
+    const chapter=workshopGuide.chapters[number];
+    const title=english?menuItem.en:chapter.title;
+    const note=english?'<aside class="workshop-note">This section follows the supplied Vietnamese guide. The menu and page navigation are in English; the guide text is preserved in Vietnamese.</aside>':'';
+    return `<button class="detail-back" data-workshop-overview>${english?'← Workshop overview':'← Tổng quan Workshop'}</button>`+
+      pageHeader(english?`Workshop / Section ${number}`:`Workshop / Mục ${number}`,esc(title),english?'Project-wide implementation guide.':'Hướng dẫn triển khai tổng thể project.')+
+      `<article class="workshop-report"><section class="workshop-section workshop-guide-content" lang="vi">${note}${renderWorkshopMarkdown(chapter.content)}</section></article>`;
+  }
   const w=workshopForLanguage(getLanguage());
   const chapter=w.chapters.find(item=>item.id===chapterId);
   if(!chapter) throw new Error(`Unknown workshop chapter: ${chapterId}`);
   const chapterUrl=`${w.sourceUrl}${chapter.slug}/`;
-  if(getLanguage()==='en') return `<button class="detail-back" data-workshop-overview>← Workshop overview</button>`+
-    pageHeader(`Workshop chapter ${esc(chapter.id)}`,esc(chapter.title),esc(chapter.description))+
+  if(english) return `<button class="detail-back" data-workshop-overview>← Workshop overview</button>`+
+    pageHeader(`Workshop / ${esc(menuItem.en.split('. ')[0])}`,esc(chapter.title),esc(chapter.description))+
     `<article class="workshop-report"><div class="workshop-chapter-content">${chapter.sections.map(section=>`<section class="workshop-section"><h2>${esc(section.title)}</h2>${section.blocks.map(workshopBlockTemplate).join('')}</section>`).join('')}</div><a href="${safeUrl(chapterUrl)}" target="_blank" rel="noopener">Open this chapter on the source site ↗</a></article>`;
   return `<button class="detail-back" data-workshop-overview>← Tổng quan Workshop</button>`+
-    pageHeader(`Workshop chương ${esc(chapter.id)}`,esc(chapter.title),esc(chapter.description))+
+    pageHeader(`Workshop / Mục ${esc(menuItem.vi.split('. ')[0])}`,esc(chapter.title),esc(chapter.description))+
     `<article class="workshop-report"><div class="workshop-chapter-content">${chapter.sections.map(section=>`<section class="workshop-section"><h2>${esc(section.title)}</h2>${section.blocks.map(workshopBlockTemplate).join('')}</section>`).join('')}</div><a href="${safeUrl(chapterUrl)}" target="_blank" rel="noopener">Mở chương này trên trang nguồn ↗</a></article>`;
 }
 function selfEvaluationTemplate(){
@@ -642,7 +882,7 @@ function sharingFeedbackTemplate(){
 }
 function aboutTemplate(){return pageHeader('06 / About','A record, not a claim','Context for reading this site and for extending it later without turning it into a larger application.')+`<div class="about-grid"><article class="about-card"><h2>CloudJourney Field Notes</h2><p>This is a personal AWS learning worklog built from a 55-day report. It keeps the original sequence, titles, lab links and notes while presenting them as an easier reading surface.</p><p>The scope covers AWS foundations, Backend Cloud, Solutions Architect and Data Engineer. Some entries are labs, some are design exercises or reading. They should not all be read as production implementations.</p><p>Primary source: <a href="${safeUrl(worklog.meta.source.url)}" target="_blank" rel="noopener">${worklog.meta.source.title} ↗</a></p></article><article class="about-card"><h2>Extend later</h2><ul><li>Add a new data object in <code>data.js</code>.</li><li>Add a navigation item and page template in <code>app.js</code>.</li><li>Keep status factual: planned, in-progress or completed.</li><li>Report and reflection sections follow the same simple page pattern.</li></ul></article></div><section class="section-block" style="margin-top:28px"><div class="section-heading"><div><div class="eyebrow">Coming later</div><h2>Feedback, Sharing và Event</h2></div></div><div class="coming">Reserved for future notes.<br>Nothing is represented as completed here.</div></section>`}
 function comingTemplate(name){return pageHeader('Reserved section',name,'This section is ready to be added when the corresponding data is available.')+`<div class="coming">Coming later</div>`}
-function bind(){document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{state.section=b.dataset.go;render()});document.querySelectorAll('[data-day]').forEach(b=>b.onclick=()=>{state.detailId=Number(b.dataset.day);render()});document.querySelectorAll('[data-workshop-chapter]').forEach(b=>b.onclick=()=>{state.workshopChapter=b.dataset.workshopChapter;state.section='workshop';state.workshopMenuOpen=true;render()});document.querySelectorAll('[data-expand]').forEach(b=>b.onclick=()=>{const row=document.querySelector(`#notes-${b.dataset.expand}`);if(row){row.hidden=!row.hidden;b.setAttribute('aria-expanded',String(!row.hidden))}});document.querySelectorAll('[data-collapse]').forEach(b=>b.onclick=()=>{const row=document.querySelector(`#notes-${b.dataset.collapse}`);const toggle=document.querySelector(`[data-expand="${b.dataset.collapse}"]`);if(row){row.hidden=true}if(toggle){toggle.setAttribute('aria-expanded','false')}});document.getElementById('back-to-log')?.addEventListener('click',()=>{state.detailId=null;state.section='daily-log';render()});document.querySelector('[data-workshop-overview]')?.addEventListener('click',()=>{state.workshopChapter=null;render()})}
+function bind(){document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{state.section=b.dataset.go;render()});document.querySelectorAll('[data-day]').forEach(b=>b.onclick=()=>{state.detailId=Number(b.dataset.day);render()});document.querySelectorAll('[data-workshop-chapter]').forEach(b=>b.onclick=()=>{state.workshopChapter=b.dataset.workshopChapter;state.section='workshop';state.detailId=null;state.menuOpen=false;state.eventMenuOpen=false;state.workshopMenuOpen=true;render();document.querySelector('#sidebar')?.classList.remove('open');document.querySelector('#mobile-backdrop')?.classList.remove('open')});document.querySelectorAll('[data-expand]').forEach(b=>b.onclick=()=>{const row=document.querySelector(`#notes-${b.dataset.expand}`);if(row){row.hidden=!row.hidden;b.setAttribute('aria-expanded',String(!row.hidden))}});document.querySelectorAll('[data-collapse]').forEach(b=>b.onclick=()=>{const row=document.querySelector(`#notes-${b.dataset.collapse}`);const toggle=document.querySelector(`[data-expand="${b.dataset.collapse}"]`);if(row){row.hidden=true}if(toggle){toggle.setAttribute('aria-expanded','false')}});document.getElementById('back-to-log')?.addEventListener('click',()=>{state.detailId=null;state.section='daily-log';render()});document.querySelector('[data-workshop-overview]')?.addEventListener('click',()=>{state.workshopChapter=null;render()})}
 function filterDays(){state.query=document.getElementById('search')?.value||'';state.service=document.getElementById('service-filter')?.value||'';state.status=document.getElementById('status-filter')?.value||'';const q=state.query.toLowerCase();state.filteredDays=currentWorklog().days.filter(d=>{const hay=[d.title,d.track,...d.services,...d.knowledge,...d.practice,...d.takeaways].join(' ').toLowerCase();return (!q||hay.includes(q))&&(!state.service||d.services.includes(state.service))&&(!state.status||d.status===state.status)});render()}
 function resetFilters(){state.query='';state.service='';state.status='';state.filteredDays=currentWorklog().days;render();showToast(translate('daily.resetFilters'))}
 function showToast(text){const el=document.querySelector('#toast');el.textContent=text;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),1700)}
@@ -652,7 +892,6 @@ document.querySelector('#event-nav-group .nav-parent')?.addEventListener('click'
 document.querySelector('#workshop-nav-group .nav-parent')?.addEventListener('click',()=>{state.workshopMenuOpen=!state.workshopMenuOpen;state.menuOpen=false;state.eventMenuOpen=false;state.workshopChapter=null;state.section='workshop';render()});
 document.querySelectorAll('[data-week-menu]').forEach(item=>item.addEventListener('click',()=>{state.week=Number(item.dataset.weekMenu);state.section='daily-log';state.menuOpen=true;state.eventMenuOpen=false;state.workshopMenuOpen=false;state.workshopChapter=null;state.filteredDays=currentWorklog().days;render()}));
 document.querySelectorAll('[data-event-id]').forEach(item=>item.addEventListener('click',()=>{state.eventId=Number(item.dataset.eventId);state.section='event';state.eventMenuOpen=true;state.menuOpen=false;state.workshopMenuOpen=false;state.workshopChapter=null;state.detailId=null;render();document.querySelector('#sidebar')?.classList.remove('open');document.querySelector('#mobile-backdrop')?.classList.remove('open')}));
-document.querySelectorAll('[data-workshop-chapter]').forEach(item=>item.addEventListener('click',()=>{state.workshopChapter=item.dataset.workshopChapter;state.section='workshop';state.menuOpen=false;state.eventMenuOpen=false;state.workshopMenuOpen=true;render();document.querySelector('#sidebar')?.classList.remove('open');document.querySelector('#mobile-backdrop')?.classList.remove('open')}));
 document.querySelectorAll('[data-language]').forEach(button=>button.addEventListener('click',()=>{if(setLanguage(button.dataset.language)){state.query='';state.service='';state.status='';state.filteredDays=currentWorklog().days;render()}else showToast(translate('language.pending'))}));
 
 (function setupShell(){document.querySelector('#menu-toggle').onclick=()=>{document.querySelector('#sidebar').classList.add('open');document.querySelector('#mobile-backdrop').classList.add('open')};document.querySelector('#sidebar-close').onclick=document.querySelector('#mobile-backdrop').onclick=()=>{document.querySelector('#sidebar').classList.remove('open');document.querySelector('#mobile-backdrop').classList.remove('open')};document.querySelector('#source-link').onclick=()=>window.open(worklog.meta.source.url,'_blank','noopener');document.querySelector('#back-top').onclick=()=>window.scrollTo({top:0,behavior:'smooth'});window.addEventListener('scroll',()=>document.querySelector('#back-top').classList.toggle('visible',scrollY>500));})();
