@@ -12,7 +12,10 @@ const state = { section: 'overview', filteredDays: currentWorklog().days, view: 
 const NAV_ITEMS = [...document.querySelectorAll('.nav-item')];
 const esc = (value='') => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
 const safeUrl = (value='') => /^https?:\/\//i.test(value) ? esc(value) : '#';
-const WORKSHOP_GUIDE_PATH = new URL('./assets/workshop/ghn-lakehouse-workshop-detailed.md?v=4', import.meta.url);
+const WORKSHOP_GUIDE_PATHS = {
+  vi: new URL('./assets/workshop/ghn-lakehouse-workshop-detailed.md?v=4', import.meta.url),
+  en: new URL('./assets/workshop/ghn-lakehouse-workshop-detailed.en.md?v=1', import.meta.url)
+};
 const WORKSHOP_GUIDE_MENU = [
   { id: 'guide-1', vi: '1. Bắt đầu với Workshop', en: '1. Getting Started with the Workshop' },
   { id: 'guide-2', vi: '2. Bài toán nghiệp vụ và Data Contract', en: '2. Business Problem and Data Contract' },
@@ -27,7 +30,7 @@ const WORKSHOP_GUIDE_MENU = [
   { id: '5.10', vi: '11. Chi phí', en: '11. Costs' },
   { id: '5.11', vi: '12. Dọn dẹp', en: '12. Cleanup' }
 ];
-const workshopGuide = { status: 'idle', chapters: {}, error: null };
+const workshopGuide = { chapters: {}, loadingLanguages: new Set(), errors: {} };
 const statusLabel = s => translate(`daily.status.${s==='in-progress'?'inProgress':s==='completed'?'completed':'planned'}`);
 // Ngày học bắt đầu từ 05/10/2026 (Thứ 2), 5 ngày mỗi tuần, cuối tuần nghỉ.
 const LEARNING_DATES = (() => {
@@ -44,7 +47,38 @@ const pad2 = n => String(n).padStart(2, '0');
 function dateForDay(id){const d=LEARNING_DATES[id-1];return d?`${pad2(d.getDate())}/${pad2(d.getMonth()+1)}/${d.getFullYear()}`:''}
 function weekdayForDay(id){const d=LEARNING_DATES[id-1];return d?translate(`weekday.${WEEKDAY_KEYS[d.getDay()]}`):''}
 const weekOf = id => currentWorklog().weeks.find(w => w.id === id);
-function render(){ document.documentElement.lang=getLanguage(); document.querySelectorAll('[data-i18n]').forEach(element=>element.textContent=translate(element.dataset.i18n)); document.querySelectorAll('[data-i18n-aria-label]').forEach(element=>element.setAttribute('aria-label',translate(element.dataset.i18nAriaLabel))); document.querySelectorAll('[data-i18n-title]').forEach(element=>element.setAttribute('title',translate(element.dataset.i18nTitle))); document.querySelectorAll('[data-language]').forEach(button=>{const active=button.dataset.language===getLanguage();button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active))}); const workshopSubmenu=document.querySelector('#workshop-submenu'); if(workshopSubmenu) workshopSubmenu.innerHTML=WORKSHOP_GUIDE_MENU.map(item=>`<button class="week-menu-item" data-workshop-chapter="${item.id}">${esc(item[getLanguage()])}</button>`).join(''); app.innerHTML = state.detailId ? detailTemplate(state.detailId) : pageTemplate(state.section); NAV_ITEMS.forEach(item=>item.classList.toggle('active', item.dataset.section===state.section)); document.querySelector('#daily-log-nav-group')?.classList.toggle('expanded',state.menuOpen); document.querySelector('#daily-log-nav-group .nav-parent')?.setAttribute('aria-expanded',String(state.menuOpen)); document.querySelector('#event-nav-group')?.classList.toggle('expanded',state.eventMenuOpen); document.querySelector('#event-nav-group .nav-parent')?.setAttribute('aria-expanded',String(state.eventMenuOpen)); document.querySelector('#workshop-nav-group')?.classList.toggle('expanded',state.workshopMenuOpen); document.querySelector('#workshop-nav-group .nav-parent')?.setAttribute('aria-expanded',String(state.workshopMenuOpen)); document.querySelectorAll('[data-event-id]').forEach(item=>item.classList.toggle('active',state.section==='event'&&Number(item.dataset.eventId)===state.eventId)); document.querySelectorAll('[data-workshop-chapter]').forEach(item=>item.classList.toggle('active',item.dataset.workshopChapter===state.workshopChapter)); document.querySelectorAll('.nav-plus').forEach(item=>item.replaceChildren(document.createTextNode(item.closest('#workshop-nav-group')?(state.workshopMenuOpen?'－':'＋'):item.closest('#event-nav-group')?(state.eventMenuOpen?'－':'＋'):(state.menuOpen?'－':'＋')))); bind(); window.scrollTo({top:0,behavior:'smooth'}); }
+// Event URLs share the existing language preference and preserve the hosting base path.
+function eventIdFromHash(hash){
+  const match=/^#\/events\/([1-3])$/.exec(hash);
+  return match?Number(match[1]):null;
+}
+function syncEventUrl(){
+  const hash=window.location.hash;
+  if(state.section==='event'){
+    const nextHash=`#/events/${state.eventId}`;
+    if(hash!==nextHash) window.history.pushState(null,'',nextHash);
+  }else if(/^#\/events(?:\/|$)/.test(hash)){
+    window.history.pushState(null,'',window.location.pathname+window.location.search);
+  }
+}
+function readEventUrl(){
+  const eventId=eventIdFromHash(window.location.hash);
+  if(eventId){
+    state.eventId=eventId;
+    state.section='event';
+    state.eventMenuOpen=true;
+  }else{
+    state.section='overview';
+    state.eventMenuOpen=false;
+  }
+  state.detailId=null;
+  state.workshopChapter=null;
+  state.menuOpen=false;
+  state.workshopMenuOpen=false;
+}
+window.addEventListener('hashchange',()=>{readEventUrl();render()});
+
+function render(){ syncEventUrl(); document.documentElement.lang=getLanguage(); document.querySelectorAll('[data-i18n]').forEach(element=>element.textContent=translate(element.dataset.i18n)); document.querySelectorAll('[data-i18n-aria-label]').forEach(element=>element.setAttribute('aria-label',translate(element.dataset.i18nAriaLabel))); document.querySelectorAll('[data-i18n-title]').forEach(element=>element.setAttribute('title',translate(element.dataset.i18nTitle))); document.querySelectorAll('[data-language]').forEach(button=>{const active=button.dataset.language===getLanguage();button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active))}); const workshopSubmenu=document.querySelector('#workshop-submenu'); if(workshopSubmenu) workshopSubmenu.innerHTML=WORKSHOP_GUIDE_MENU.map(item=>`<button class="week-menu-item" data-workshop-chapter="${item.id}">${esc(item[getLanguage()])}</button>`).join(''); app.innerHTML = state.detailId ? detailTemplate(state.detailId) : pageTemplate(state.section); NAV_ITEMS.forEach(item=>item.classList.toggle('active', item.dataset.section===state.section)); document.querySelector('#daily-log-nav-group')?.classList.toggle('expanded',state.menuOpen); document.querySelector('#daily-log-nav-group .nav-parent')?.setAttribute('aria-expanded',String(state.menuOpen)); document.querySelector('#event-nav-group')?.classList.toggle('expanded',state.eventMenuOpen); document.querySelector('#event-nav-group .nav-parent')?.setAttribute('aria-expanded',String(state.eventMenuOpen)); document.querySelector('#workshop-nav-group')?.classList.toggle('expanded',state.workshopMenuOpen); document.querySelector('#workshop-nav-group .nav-parent')?.setAttribute('aria-expanded',String(state.workshopMenuOpen)); document.querySelectorAll('[data-event-id]').forEach(item=>item.classList.toggle('active',state.section==='event'&&Number(item.dataset.eventId)===state.eventId)); document.querySelectorAll('[data-workshop-chapter]').forEach(item=>item.classList.toggle('active',item.dataset.workshopChapter===state.workshopChapter)); document.querySelectorAll('.nav-plus').forEach(item=>item.replaceChildren(document.createTextNode(item.closest('#workshop-nav-group')?(state.workshopMenuOpen?'－':'＋'):item.closest('#event-nav-group')?(state.eventMenuOpen?'－':'＋'):(state.menuOpen?'－':'＋')))); bind(); window.scrollTo({top:0,behavior:'smooth'}); }
 function pageTemplate(section){
   if(section==='overview') return overviewTemplate();
   if(section==='daily-log') return dailyTemplate();
@@ -581,23 +615,25 @@ function workshopBlockTemplate(block){
   throw new Error(`Unknown workshop content block: ${block.type}`);
 }
 function loadWorkshopGuide(){
-  if(workshopGuide.status!=='idle') return;
-  workshopGuide.status='loading';
-  fetch(WORKSHOP_GUIDE_PATH)
+  const language=getLanguage();
+  if(workshopGuide.chapters[language]||workshopGuide.loadingLanguages.has(language)||workshopGuide.errors[language]) return;
+  workshopGuide.loadingLanguages.add(language);
+  delete workshopGuide.errors[language];
+  fetch(WORKSHOP_GUIDE_PATHS[language])
     .then(response=>{
       if(!response.ok) throw new Error(`Workshop guide request failed: ${response.status} ${response.statusText}`);
       return response.text();
     })
     .then(markdown=>{
-      workshopGuide.chapters=parseWorkshopGuide(markdown);
-      workshopGuide.status='ready';
-      if(state.section==='workshop'&&state.workshopChapter?.startsWith('guide-')) render();
+      workshopGuide.chapters[language]=parseWorkshopGuide(markdown);
+      workshopGuide.loadingLanguages.delete(language);
+      if(state.section==='workshop'&&state.workshopChapter?.startsWith('guide-')&&getLanguage()===language) render();
     })
     .catch(error=>{
-      workshopGuide.error=error;
-      workshopGuide.status='error';
+      workshopGuide.errors[language]=error;
+      workshopGuide.loadingLanguages.delete(language);
       console.error('Unable to load the Workshop guide.',error);
-      if(state.section==='workshop'&&state.workshopChapter?.startsWith('guide-')) render();
+      if(state.section==='workshop'&&state.workshopChapter?.startsWith('guide-')&&getLanguage()===language) render();
     });
 }
 function parseWorkshopGuide(markdown){
@@ -806,7 +842,7 @@ function workshopOverviewTemplate(){
   const figure=w.figures[0];
   const menu=WORKSHOP_GUIDE_MENU.map(item=>`<button class="workshop-chapter-card" data-workshop-chapter="${item.id}"><strong>${esc(item[getLanguage()])}</strong></button>`).join('');
   return pageHeader(english?'GHN Logistics Workshop':'Workshop GHN Logistics',w.title,english?'A project-wide guide to the GHN logistics analytics platform.':'Hướng dẫn tổng thể về nền tảng phân tích logistics GHN.')+
-    `<article class="workshop-report"><section class="workshop-section"><h2>${english?'Workshop guide':'Nội dung Workshop'}</h2><p>${english?'Follow the project end to end, from business requirements and ingestion through operational serving, the lakehouse, security and deployment. The final three sections cover testing, costs and cleanup.':'Đi theo toàn bộ project, từ yêu cầu nghiệp vụ và ingestion đến operational serving, lakehouse, bảo mật và triển khai. Ba mục cuối dành cho kiểm thử, chi phí và dọn dẹp.'}</p><div class="workshop-figures"><figure class="workshop-figure"><img src="${esc(figure.src)}" alt="${esc(figure.alt)}" loading="lazy"><figcaption>${esc(figure.caption)}</figcaption></figure></div></section><section class="workshop-section"><h2>${english?'Workshop sections':'Các mục Workshop'}</h2><div class="workshop-chapter-list">${menu}</div>${english?'<p class="workshop-note">Sections 1–9 use the supplied Vietnamese guide; the menu and navigation are localized, while the source text remains in Vietnamese.</p>':''}</section></article>`;
+    `<article class="workshop-report"><section class="workshop-section"><h2>${english?'Workshop guide':'Nội dung Workshop'}</h2><p>${english?'Follow the project end to end, from business requirements and ingestion through operational serving, the lakehouse, security and deployment. The final three sections cover testing, costs and cleanup.':'Đi theo toàn bộ project, từ yêu cầu nghiệp vụ và ingestion đến operational serving, lakehouse, bảo mật và triển khai. Ba mục cuối dành cho kiểm thử, chi phí và dọn dẹp.'}</p><div class="workshop-figures"><figure class="workshop-figure"><img src="${esc(figure.src)}" alt="${esc(figure.alt)}" loading="lazy"><figcaption>${esc(figure.caption)}</figcaption></figure></div></section><section class="workshop-section"><h2>${english?'Workshop sections':'Các mục Workshop'}</h2><div class="workshop-chapter-list">${menu}</div></section></article>`;
 }
 function workshopTemplate(chapterId){
   if(!chapterId) return workshopOverviewTemplate();
@@ -815,15 +851,16 @@ function workshopTemplate(chapterId){
   const english=getLanguage()==='en';
   if(chapterId.startsWith('guide-')){
     loadWorkshopGuide();
-    if(workshopGuide.status==='error') return `<button class="detail-back" data-workshop-overview>${english?'← Workshop overview':'← Tổng quan Workshop'}</button>${pageHeader(english?'Workshop guide':'Hướng dẫn Workshop',esc(menuItem[getLanguage()]),'')}<div class="workshop-note" role="alert">${english?'Unable to load the Workshop guide.':'Không thể tải tài liệu Workshop.'} ${esc(workshopGuide.error?.message||'')}</div>`;
-    if(workshopGuide.status!=='ready') return `<button class="detail-back" data-workshop-overview>${english?'← Workshop overview':'← Tổng quan Workshop'}</button>${pageHeader(english?'Workshop guide':'Hướng dẫn Workshop',esc(menuItem[getLanguage()]),'')}<p role="status">${english?'Loading Workshop content…':'Đang tải nội dung Workshop…'}</p>`;
+    const guide=workshopGuide.chapters[getLanguage()];
+    const guideError=workshopGuide.errors[getLanguage()];
+    if(guideError) return `<button class="detail-back" data-workshop-overview>${english?'← Workshop overview':'← Tổng quan Workshop'}</button>${pageHeader(english?'Workshop guide':'Hướng dẫn Workshop',esc(menuItem[getLanguage()]),'')}<div class="workshop-note" role="alert">${english?'Unable to load the Workshop guide.':'Không thể tải tài liệu Workshop.'} ${esc(guideError.message||'')}</div>`;
+    if(!guide) return `<button class="detail-back" data-workshop-overview>${english?'← Workshop overview':'← Tổng quan Workshop'}</button>${pageHeader(english?'Workshop guide':'Hướng dẫn Workshop',esc(menuItem[getLanguage()]),'')}<p role="status">${english?'Loading Workshop content…':'Đang tải nội dung Workshop…'}</p>`;
     const number=Number(chapterId.slice('guide-'.length));
-    const chapter=workshopGuide.chapters[number];
+    const chapter=guide[number];
     const title=english?menuItem.en:chapter.title;
-    const note=english?'<aside class="workshop-note">This section follows the supplied Vietnamese guide. The menu and page navigation are in English; the guide text is preserved in Vietnamese.</aside>':'';
     return `<button class="detail-back" data-workshop-overview>${english?'← Workshop overview':'← Tổng quan Workshop'}</button>`+
-      pageHeader(english?`Workshop / Section ${number}`:`Workshop / Mục ${number}`,esc(title),english?'Project-wide implementation guide.':'Hướng dẫn triển khai tổng thể project.')+
-      `<article class="workshop-report"><section class="workshop-section workshop-guide-content" lang="vi">${note}${renderWorkshopMarkdown(chapter.content)}</section></article>`;
+      pageHeader(english?`Workshop / Section ${number}`:`Workshop / Mục ${number}`,esc(title),'')+
+      `<article class="workshop-report"><section class="workshop-section workshop-guide-content" lang="${english?'en':'vi'}">${renderWorkshopMarkdown(chapter.content)}</section></article>`;
   }
   const w=workshopForLanguage(getLanguage());
   const chapter=w.chapters.find(item=>item.id===chapterId);
@@ -896,4 +933,5 @@ document.querySelectorAll('[data-language]').forEach(button=>button.addEventList
 
 (function setupShell(){document.querySelector('#menu-toggle').onclick=()=>{document.querySelector('#sidebar').classList.add('open');document.querySelector('#mobile-backdrop').classList.add('open')};document.querySelector('#sidebar-close').onclick=document.querySelector('#mobile-backdrop').onclick=()=>{document.querySelector('#sidebar').classList.remove('open');document.querySelector('#mobile-backdrop').classList.remove('open')};document.querySelector('#source-link').onclick=()=>window.open(worklog.meta.source.url,'_blank','noopener');document.querySelector('#back-top').onclick=()=>window.scrollTo({top:0,behavior:'smooth'});window.addEventListener('scroll',()=>document.querySelector('#back-top').classList.toggle('visible',scrollY>500));})();
 
+readEventUrl();
 render();
